@@ -29,7 +29,7 @@ Regras de tratamento:
 
 ```ffmpeg
 [base]split=2[limpo][area];
-[area]crop=W:H:X:Y,boxblur=luma_radius=20:luma_power=2[borrado];
+[area]crop=W:H:X:Y,gblur=sigma=18:steps=3[borrado];
 [limpo][borrado]overlay=X:Y:enable='between(t,INICIO,FIM)'[v]
 ```
 
