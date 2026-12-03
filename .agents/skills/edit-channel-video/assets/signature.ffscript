@@ -1,0 +1,3 @@
+[1:v]setpts=PTS-STARTPTS[animation];
+[animation][0:v]scale=w='2*trunc(min(rw*0.80,rh*16/9*0.80)/2)':h=-2:flags=lanczos,format=rgba[art];
+[0:v][art]overlay=x='2*trunc(W/240)':y='2*trunc((H*0.81-h*0.91)/2)':eof_action=pass:repeatlast=0:enable='lt(t,8)'[v]
