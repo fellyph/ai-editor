@@ -45,7 +45,7 @@ Na despedida, volte à câmera original em tela cheia, com a mesma orientação 
 
 ## Assinatura
 
-Use a [animação oficial](assets/assinatura.mov), preparada do MOV fornecido pelo canal. São oito segundos a 30 quadros/s com alfa. Sobreponha a animação desde o primeiro quadro da câmera, mantendo o início da fala. O [filtro FFmpeg](assets/assinatura.ffscript) recebe a imagem da abertura na entrada 0 e a assinatura na entrada 1. Produz a saída de vídeo `[v]`. O desenho já ocupa a parte inferior esquerda de seu quadro. O filtro ajusta o tamanho e reserva espaço abaixo para as legendas.
+Use a [animação oficial do canal](../../../assets/assinatura-fellyph-rozendo-cintra-blog.mov) em `assets/` na raiz do projeto (ProRes 4444 `1920 × 1080`, oito segundos a 30 quadros/s com canal alfa). Sobreponha a animação desde o primeiro quadro da câmera, mantendo o início da fala. O [filtro FFmpeg](assets/assinatura.ffscript) recebe a imagem da abertura na entrada 0 e a assinatura na entrada 1. Produz a saída de vídeo `[v]`. O desenho já ocupa a parte inferior esquerda de seu quadro. O filtro ajusta o tamanho e reserva espaço abaixo para as legendas.
 
 Aplique a assinatura uma única vez. Ao revisar uma versão já assinada, consulte seu registro antes de compor a abertura. Verifique em um quadro de entrada, outro com a tarja completa e outro depois da saída. Preserve o alfa original. Para uma futura arte com preto opaco, confirme primeiro se o preto pertence ao fundo ou ao desenho. Use uma máscara localizada somente se necessária.
 

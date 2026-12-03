@@ -77,7 +77,7 @@ Utilizar tratamento de áudio localizado quando for possível eliminar um ruído
 
 ## 5. Talking Head
 
-Sobrepor a [assinatura animada do canal](.agents/skills/editar-video-canal/assets/assinatura.mov) no canto inferior esquerdo, nos primeiros oito segundos da abertura em câmera cheia. Usar a transparência da animação e reservar espaço abaixo para as legendas. A fala começa junto com o vídeo.
+Sobrepor a [assinatura animada do canal](assets/assinatura-fellyph-rozendo-cintra-blog.mov) no canto inferior esquerdo, nos primeiros oito segundos da abertura em câmera cheia. Usar a transparência da animação e reservar espaço abaixo para as legendas. A fala começa junto com o vídeo.
 
 Alternar entre diferentes enquadramentos conforme o conteúdo.
 
