@@ -89,11 +89,11 @@ Utilizar:
 - Gravação de tela em destaque para detalhes técnicos.
 - Zooms suaves para enfatizar pontos importantes.
 
-Nos slides e nas demonstrações com o apresentador à direita, espelhar horizontalmente a câmera para orientar o olhar em direção ao conteúdo. Preservar a orientação da interface, dos textos e da câmera em tela cheia na introdução.
+Nos slides e nas demonstrações com o apresentador à direita, espelhar horizontalmente a câmera para orientar o olhar em direção ao conteúdo. Preservar a orientação da interface, dos textos e da câmera em tela cheia na introdução. Centralizar o rosto do apresentador tanto na câmera em tela cheia quanto na janela lateral em retrato, medindo a posição do rosto em cada segmento da fonte 4K para compensar variações de postura.
 
-Na despedida, voltar à câmera em tela cheia com a orientação da abertura e com o áudio da captura de tela. Quando houver um minuto indicado para a troca, conferir essa marca na exportação depois dos cortes de ritmo.
+Na despedida, voltar à câmera em tela cheia com a orientação da abertura, rosto centralizado e áudio da captura de tela. Quando houver um minuto indicado para a troca, conferir essa marca na exportação depois dos cortes de ritmo.
 
-Usar como referência um destaque a cada três minutos. Vídeos longos podem ter mais marcações. Ajustar o momento à fala e escolher ações em que seja difícil localizar um controle ou perceber o resultado de um clique. Usar uma marcação discreta, aproximar suavemente a área relevante e voltar ao enquadramento habitual assim que a ação estiver clara. Manter visíveis o cursor, o controle e o resultado. Nos trechos com câmera lateral, aproximar apenas o conteúdo demonstrado.
+Distribuir animações e destaques visuais com referência de **um a cada 1 a 2 minutos**, ajustando a frequência à duração do vídeo, à ação e à fala. Combinar três recursos principais nos slides e no compartilhamento de tela para prender a atenção do espectador: (1) apontadores e molduras destacando comandos, flags e trechos de código mencionados; (2) listas ou cards progressivos enumerando os itens discutidos em sincronia com a narração; e (3) animações dinâmicas nos slides e zooms suaves nas áreas relevantes da tela, voltando ao enquadramento habitual assim que a leitura estiver clara. Manter visíveis o cursor, o controle, o rosto lateral e as legendas.
 
 Utilizar mudanças de enquadramento para disfarçar jump cuts quando apropriado.
 
