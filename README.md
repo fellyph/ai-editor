@@ -1,31 +1,36 @@
-# Editor AI
+# AI Editor
 
-Projeto local para editar tutoriais, demonstrações de interface e vídeos com apresentador. O whisper.cpp transcreve a fala. O FFmpeg encontra pausas, executa as decisões aprovadas e mede o resultado. O guia editorial enviado está em [GUIA-DE-EDICAO.md](GUIA-DE-EDICAO.md).
+A local AI-assisted workflow for editing tutorials, UI demos, and presenter-led videos. `whisper.cpp` transcribes speech, FFmpeg detects pauses, applies approved edits, blurs sensitive data, and measures technical quality, and HyperFrames renders motion graphics and highlights.
 
-## Começar com uma gravação
+The full editorial guidelines live in [GUIA-DE-EDICAO.md](GUIA-DE-EDICAO.md), and ready-to-use Agent Skills are included under `.agents/skills/`:
 
-No Codex, abra esta pasta e peça, por exemplo, “Analise o vídeo em `/caminho/tutorial.mov` com o perfil Educational e me apresente o plano de cortes”. Para usar pelo terminal, execute na raiz do projeto:
+- **English skill:** [`.agents/skills/edit-channel-video/SKILL.md`](.agents/skills/edit-channel-video/SKILL.md)
+- **Portuguese (pt-BR) skill:** [`.agents/skills/editar-video-canal/SKILL.md`](.agents/skills/editar-video-canal/SKILL.md)
+
+## Getting Started with a Recording
+
+Open this folder in your coding agent and ask, for example: *"Analyze the video at `/path/tutorial.mov` with the Educational profile and present the cut plan."* To run directly from the terminal at the repository root:
 
 ```sh
-python3 editor.py analisar "/caminho/tutorial.mov" projetos/tutorial --perfil Educational
+python3 editor.py analisar "/path/tutorial.mov" projetos/tutorial --perfil Educational
 ```
 
-O último argumento de caminho é uma pasta nova. A gravação pode ficar onde já está. Use `--idioma en` para inglês ou `--idioma auto` para detecção. O padrão é português. Em arquivos com várias faixas de áudio, selecione a mixagem que deseja transcrever e exportar com `--audio 0`, `--audio 1` etc. A primeira trilha de vídeo que contém imagens em movimento é a base da montagem.
+The final path argument must be a new folder. The original recording stays untouched wherever it already lives. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
 
-| Perfil | Pausa mínima candidata | Respiro total na emenda |
+| Profile | Minimum candidate pause | Total breath at splice |
 |---|---:|---:|
-| Educational | 0,60 s | 0,20 s |
-| Dynamic | 0,40 s | 0,15 s |
-| Reels | 0,25 s | 0,12 s |
+| Educational | 0.60 s | 0.20 s |
+| Dynamic | 0.40 s | 0.15 s |
+| Reels | 0.25 s | 0.12 s |
 
-O limiar acústico inicial é −35 dB. Ajuste com `--limiar-db -40` ao analisar uma gravação com outro nível de ruído. O detector divide o respiro entre as extremidades da pausa.
+The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when analyzing a recording with a different noise floor. The detector splits the preserved breath across both ends of the pause.
 
-## Revisar o plano
+## Reviewing the Edit Plan
 
-1. Abra `projetos/tutorial/plano.md`. A tabela mostra os intervalos candidatos, a duração de cada um, a remoção selecionada, o motivo, a confiança e o risco para a continuidade. Inicialmente todas as decisões estão pendentes.
-2. Confira `_tecnico/transcricao.json` ouvindo o original. Cada entrada contém texto e tempos em milissegundos. Os limites estimados pelo Whisper podem avançar sobre o silêncio. Corrija nomes, termos e alinhamento antes de aprovar. O WAV mono de 16 kHz e o JSON bruto do Whisper ficam em `_tecnico/`.
-3. Assista aos trechos no vídeo original. Em `decisoes.json`, escolha `preservar` ou `cortar` e preencha `justificativa` para cada candidato. Preserve pausas de ênfase, leitura e demonstração. Os alertas de repetição comparam o início de frases e os de hesitação procuram vocalizações na transcrição. A escolha da tomada exige ouvir o contexto.
-4. Adicione decisões editoriais, se necessário. Os tempos se referem à gravação original. Para retirar uma tomada, use `tipo` igual a `repetição` e marque os limites entre palavras. Para reduzir um ruído sem mudar a imagem, use um item como este:
+1. Open `projetos/tutorial/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
+2. Check `_tecnico/transcricao.json` while listening to the original audio. Each entry stores text and timestamps in milliseconds. Whisper's estimated boundaries can drift into silence—fix names, technical terms, and alignment before approving. The 16 kHz mono WAV and raw Whisper JSON are stored in `_tecnico/`.
+3. Watch the relevant sections in the original video. In `decisoes.json`, set each candidate to `preservar` (keep) or `cortar` (cut) and fill in `justificativa`. Keep pauses that serve emphasis, reading time, or on-screen demos. Repetition alerts compare sentence openings and hesitation alerts look for filler vocalizations; picking the best take always requires listening to the context.
+4. Add manual editorial decisions if needed. All timestamps refer to the original recording. To remove a retaken line, use `"tipo": "repetição"` and set boundaries between words. To attenuate a loud noise without changing the video, add an entry like:
 
 ```json
 {
@@ -34,80 +39,97 @@ O limiar acústico inicial é −35 dB. Ajuste com `--limiar-db -40` ao analisar
   "fim_ms": 12680,
   "decisao": "atenuar",
   "ganho_db": -9,
-  "motivo": "Respiração alta junto ao microfone.",
+  "motivo": "Loud breath close to the microphone.",
   "confianca": "alta",
-  "impacto": "Conferir a entrada da palavra seguinte.",
-  "justificativa": "Preservar a ação do cursor durante a respiração."
+  "impacto": "Check the entrance of the following word.",
+  "justificativa": "Preserve cursor movement during the breath."
 }
 ```
 
-Gere e apresente o plano atualizado. O comando valida os limites temporais, os cortes sobrepostos e os cortes que atravessam palavras. O relatório mostra a duração original, a estimativa após os cortes, a redução percentual e o código da revisão.
+Generate and present the updated plan. This command validates timestamps, detects overlapping cuts, and ensures no cut slices through a word. The report shows original duration, estimated edited duration, reduction percentage, and the revision hash:
 
 ```sh
 python3 editor.py plano projetos/tutorial
 ```
 
-## Primeira montagem
+## First Assembly
 
-Depois que o usuário aprovar o plano apresentado, substitua `CODIGO_DA_REVISAO` pelo código impresso:
+Once the presented plan is explicitly approved, replace `REVISION_CODE` with the printed hash:
 
 ```sh
-python3 editor.py montar projetos/tutorial --aprovar CODIGO_DA_REVISAO
+python3 editor.py montar projetos/tutorial --aprovar REVISION_CODE
 ```
 
-Uma mudança nas decisões ou na transcrição altera o código. O editor também confere o SHA-256 do original. A montagem usa a faixa de áudio selecionada da gravação, aplica transições curtas nas emendas e mede o áudio editado antes da normalização. A meta é −14 LUFS e true peak máximo de −1 dBTP. O editor mede o AAC exportado e tenta um ajuste adicional quando necessário.
+Any change to decisions or the transcript produces a new revision hash. The editor also verifies the SHA-256 of the source file. Assembly uses the selected audio track, applies short crossfades at splices, and measures edited audio before loudness normalization (target: `-14 LUFS`, max true peak `-1 dBTP`). It re-measures the exported AAC stream and applies a follow-up adjustment if needed.
 
-A pasta `projetos/tutorial/montagens/CODIGO_DA_REVISAO/` reúne:
+The folder `projetos/tutorial/montagens/REVISION_CODE/` contains:
 
-| Arquivo | Uso |
+| File | Purpose |
 |---|---|
-| `montagem.mp4` | Primeira montagem H.264/AAC para assistir e aprovar |
-| `legendas.srt` e `legendas.vtt` | Texto revisado com tempos recalculados |
-| `plano-aprovado.md` | Decisões da revisão executada |
-| `registro.json` | Fonte, trechos mantidos, legendas e identificação da montagem |
-| `qualidade.md` | Durações de áudio e vídeo, tolerância de sincronismo, LUFS, pico, pausas, imagem preta e geometria |
+| `montagem.mp4` | First H.264/AAC assembly to watch and approve |
+| `legendas.srt` and `legendas.vtt` | Reviewed subtitles with recalculated timestamps |
+| `plano-aprovado.md` | Approved decisions for this revision |
+| `registro.json` | Source metadata, kept intervals, subtitles, and assembly hash |
+| `qualidade.md` | Audio/video durations, sync tolerance, LUFS, true peak, pauses, black frames, and geometry |
 
-Complete a revisão audiovisual do relatório assistindo às emendas, ações de interface e legendas. Os testes de duração identificam desvios técnicos. A sincronia labial e a continuidade da demonstração exigem revisão visual.
+Finish the audiovisual QC checklist by watching splices, UI actions, and subtitles. Automated checks catch technical deviations; lip sync and demo continuity require visual inspection.
 
-## Legendas em imagem e efeitos com HyperFrames
+## Visual Effects and Animations with HyperFrames
 
-Após assistir e aprovar a primeira montagem, prepare a composição:
+After watching and approving the first assembly, scaffold the HyperFrames composition:
 
 ```sh
-montagem=projetos/tutorial/montagens/CODIGO_DA_REVISAO
+montagem=projetos/tutorial/montagens/REVISION_CODE
 python3 editor.py efeitos "$montagem" --aprovar-montagem
 cd "$montagem/hyperframes"
 npx hyperframes@0.9.107 lint
 npx hyperframes@0.9.107 preview
 ```
 
-A composição inclui uma cópia da montagem e legendas posicionadas na linha do tempo. Ajuste o posicionamento em `index.html` para liberar as áreas importantes da interface. Adicione títulos, destaques, comparações ou animações de acordo com a narração e o guia. Para exportar, execute na pasta da composição, escolhendo a taxa de quadros adequada à fonte:
+The composition includes a copy of the assembly and timed subtitles. Adjust layout in `index.html` to keep important UI areas unobstructed, and add titles, code/command pointers, progressive item lists, slide animations, or zooms in sync with narration. Render from the composition directory at the source frame rate:
 
 ```sh
-npx hyperframes@0.9.107 render --fps 30 --output versao-com-efeitos.mp4
+npx hyperframes@0.9.107 render --fps 30 --output version-with-effects.mp4
 ```
 
-De volta à raiz do projeto, finalize a composição visual. Este passo combina a imagem renderizada com a faixa AAC aprovada, preservando a mixagem mesmo quando o HyperFrames converte uma gravação mono para estéreo. Use-o em composições que conservam os tempos da montagem:
+Back at the repository root, finalize the visual delivery. This step muxes the rendered video with the approved AAC audio track, preserving the mix even when HyperFrames upmixes a mono recording to stereo (use when the composition keeps the exact montage timeline):
 
 ```sh
-python3 editor.py finalizar "$montagem" "$montagem/hyperframes/versao-com-efeitos.mp4"
+python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
 
-O vídeo final, as legendas e o relatório de qualidade ficam em uma pasta nova dentro de `entregas/`. Para medir outro MP4, inclusive uma exportação com uma nova mixagem intencional, use `python3 editor.py qualidade "$montagem" /caminho/exportacao.mp4`.
+The final video, subtitles, and QC report are written to a new folder under `entregas/`. To measure any other MP4 (including an export with an intentional new mix), run:
 
-Higgsfield MCP é opcional. O uso de créditos depende de aprovação específica para o efeito proposto.
+```sh
+python3 editor.py qualidade "$montagem" /path/export.mp4
+```
 
-## Dependências
+Higgsfield MCP is optional and credit usage requires explicit approval for each proposed effect.
 
-Use Python 3.11 ou superior, FFmpeg e FFprobe 8.x com libx264 e o executável `whisper-cli`. Para a etapa opcional de efeitos, use Node.js 22.19 ou superior e o CLI do HyperFrames. [HyperFrames](https://github.com/heygen-com/hyperframes)
+## Channel Assets & Version Management
 
-No macOS, as ferramentas de análise podem ser instaladas com:
+- **Channel signature:** place the official transparent opening animation in `assets/` (ProRes 4444 with alpha).
+- **Privacy & sensitive data:** blur personal emails, API keys, tokens, and private notifications directly in FFmpeg from the first export (`montagem.mp4`), tracking scrolling and zooms.
+- **Rolling version window:** keep up to three revisions per recording and inspect disk usage with:
+
+```sh
+python3 .agents/skills/edit-channel-video/scripts/versions.py projetos/tutorial/montagens
+```
+
+## Dependencies
+
+- Python 3.11+
+- FFmpeg and FFprobe 8.x with `libx264`
+- `whisper-cli` (`whisper.cpp`)
+- Optional (for effects): Node.js 22.19+ and [HyperFrames](https://github.com/heygen-com/hyperframes)
+
+On macOS, install the analysis tools with Homebrew:
 
 ```sh
 brew install ffmpeg whisper.cpp
 ```
 
-O projeto está configurado para `modelos/ggml-base.bin`. Para preparar uma nova cópia, baixe o modelo multilíngue oficial e confira o SHA-1 publicado. Para usar outro modelo, passe `--modelo /caminho/modelo.bin` ao analisar. [Modelos oficiais do whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+The project defaults to `modelos/ggml-base.bin`. Download the official multilingual model from [whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models) and verify its SHA-1 checksum (or pass `--modelo /path/model.bin` when analyzing):
 
 ```sh
 mkdir -p modelos
