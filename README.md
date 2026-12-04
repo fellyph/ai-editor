@@ -1,5 +1,7 @@
 # AI Editor
 
+**English** | [Português (Brasil)](README.pt-BR.md)
+
 A local AI-assisted workflow for editing tutorials, UI demos, and presenter-led videos. `whisper.cpp` transcribes speech, FFmpeg detects pauses, applies approved edits, blurs sensitive data, and measures technical quality, and HyperFrames renders motion graphics and highlights.
 
 The full editorial guidelines live in [GUIA-DE-EDICAO.md](GUIA-DE-EDICAO.md), and ready-to-use Agent Skills are included under `.agents/skills/`:
