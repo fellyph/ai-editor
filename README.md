@@ -4,17 +4,14 @@
 
 A local AI-assisted workflow for editing tutorials, UI demos, and presenter-led videos. `whisper.cpp` transcribes speech, FFmpeg detects pauses, applies approved edits, blurs sensitive data, and measures technical quality, and HyperFrames renders motion graphics and highlights.
 
-The full editorial guidelines live in [GUIA-DE-EDICAO.md](GUIA-DE-EDICAO.md), and ready-to-use Agent Skills are included under `.agents/skills/`:
-
-- **English skill:** [`.agents/skills/edit-channel-video/SKILL.md`](.agents/skills/edit-channel-video/SKILL.md)
-- **Portuguese (pt-BR) skill:** [`.agents/skills/editar-video-canal/SKILL.md`](.agents/skills/editar-video-canal/SKILL.md)
+The full editorial guidelines live in [EDITING-GUIDE.md](EDITING-GUIDE.md), and the ready-to-use Agent Skill lives in [`.agents/skills/edit-channel-video/SKILL.md`](.agents/skills/edit-channel-video/SKILL.md).
 
 ## Getting Started with a Recording
 
 Open this folder in your coding agent and ask, for example: *"Analyze the video at `/path/tutorial.mov` with the Educational profile and present the cut plan."* To run directly from the terminal at the repository root:
 
 ```sh
-python3 editor.py analisar "/path/tutorial.mov" projetos/tutorial --perfil Educational
+python3 editor.py analisar "/path/tutorial.mov" projects/tutorial --perfil Educational
 ```
 
 The final path argument must be a new folder. The original recording stays untouched wherever it already lives. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
@@ -29,7 +26,7 @@ The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when
 
 ## Reviewing the Edit Plan
 
-1. Open `projetos/tutorial/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
+1. Open `projects/tutorial/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
 2. Check `_tecnico/transcricao.json` while listening to the original audio. Each entry stores text and timestamps in milliseconds. Whisper's estimated boundaries can drift into silence—fix names, technical terms, and alignment before approving. The 16 kHz mono WAV and raw Whisper JSON are stored in `_tecnico/`.
 3. Watch the relevant sections in the original video. In `decisoes.json`, set each candidate to `preservar` (keep) or `cortar` (cut) and fill in `justificativa`. Keep pauses that serve emphasis, reading time, or on-screen demos. Repetition alerts compare sentence openings and hesitation alerts look for filler vocalizations; picking the best take always requires listening to the context.
 4. Add manual editorial decisions if needed. All timestamps refer to the original recording. To remove a retaken line, use `"tipo": "repetição"` and set boundaries between words. To attenuate a loud noise without changing the video, add an entry like:
@@ -51,7 +48,7 @@ The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when
 Generate and present the updated plan. This command validates timestamps, detects overlapping cuts, and ensures no cut slices through a word. The report shows original duration, estimated edited duration, reduction percentage, and the revision hash:
 
 ```sh
-python3 editor.py plano projetos/tutorial
+python3 editor.py plano projects/tutorial
 ```
 
 ## First Assembly
@@ -59,12 +56,12 @@ python3 editor.py plano projetos/tutorial
 Once the presented plan is explicitly approved, replace `REVISION_CODE` with the printed hash:
 
 ```sh
-python3 editor.py montar projetos/tutorial --aprovar REVISION_CODE
+python3 editor.py montar projects/tutorial --aprovar REVISION_CODE
 ```
 
 Any change to decisions or the transcript produces a new revision hash. The editor also verifies the SHA-256 of the source file. Assembly uses the selected audio track, applies short crossfades at splices, and measures edited audio before loudness normalization (target: `-14 LUFS`, max true peak `-1 dBTP`). It re-measures the exported AAC stream and applies a follow-up adjustment if needed.
 
-The folder `projetos/tutorial/montagens/REVISION_CODE/` contains:
+The folder `projects/tutorial/montagens/REVISION_CODE/` contains:
 
 | File | Purpose |
 |---|---|
@@ -81,7 +78,7 @@ Finish the audiovisual QC checklist by watching splices, UI actions, and subtitl
 After watching and approving the first assembly, scaffold the HyperFrames composition:
 
 ```sh
-montagem=projetos/tutorial/montagens/REVISION_CODE
+montagem=projects/tutorial/montagens/REVISION_CODE
 python3 editor.py efeitos "$montagem" --aprovar-montagem
 cd "$montagem/hyperframes"
 npx hyperframes@0.9.107 lint
@@ -115,7 +112,7 @@ Higgsfield MCP is optional and credit usage requires explicit approval for each 
 - **Rolling version window:** keep up to three revisions per recording and inspect disk usage with:
 
 ```sh
-python3 .agents/skills/edit-channel-video/scripts/versions.py projetos/tutorial/montagens
+python3 .agents/skills/edit-channel-video/scripts/versions.py projects/tutorial/montagens
 ```
 
 ## Dependencies
@@ -131,11 +128,11 @@ On macOS, install the analysis tools with Homebrew:
 brew install ffmpeg whisper.cpp
 ```
 
-The project defaults to `modelos/ggml-base.bin`. Download the official multilingual model from [whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models) and verify its SHA-1 checksum (or pass `--modelo /path/model.bin` when analyzing):
+The project defaults to `models/ggml-base.bin`. Download the official multilingual model from [whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models) and verify its SHA-1 checksum (or pass `--modelo /path/model.bin` when analyzing):
 
 ```sh
-mkdir -p modelos
-curl -fL -o modelos/ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
-shasum modelos/ggml-base.bin
+mkdir -p models
+curl -fL -o models/ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+shasum models/ggml-base.bin
 # 465707469ff3a37a2b9b8d8f89f2f99de7299dac
 ```

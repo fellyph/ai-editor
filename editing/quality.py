@@ -3,8 +3,8 @@ import math
 import re
 from fractions import Fraction
 
-from .midia import detectar_pausas, ff, medir, sondar
-from .plano import PERFIS, tempo
+from .media import detectar_pausas, ff, medir, sondar
+from .plan import PERFIS, tempo
 
 
 def dimensoes(video):

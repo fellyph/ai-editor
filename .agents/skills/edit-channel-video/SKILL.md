@@ -1,11 +1,11 @@
 ---
 name: edit-channel-video
-description: Use when editing, reviewing, or re-editing Fellyph's channel tutorials and recordings; blurring or hiding sensitive data (such as email addresses, API keys, tokens, and personal notifications); syncing screen captures with camera footage; applying the animated channel signature; tightening speech rhythm and subtitles; managing versions in projetos/; or generating YouTube titles and descriptions.
+description: Use when editing, reviewing, or re-editing Fellyph's channel tutorials and recordings; blurring or hiding sensitive data (such as email addresses, API keys, tokens, and personal notifications); syncing screen captures with camera footage; applying the animated channel signature; tightening speech rhythm and subtitles; managing versions in projects/; or generating YouTube titles and descriptions.
 ---
 
 # Channel Video Editing
 
-Work inside the recording's folder under `projetos/`. Consult the [editorial guide](../../../GUIA-DE-EDICAO.md) for cutting, audio, framing, privacy, and highlight criteria. The [README](../../../README.md) documents `editor.py` commands.
+Work inside the recording's folder under `projects/` (or legacy `projetos/`). Consult the [editorial guide](../../../EDITING-GUIDE.md) for cutting, audio, framing, privacy, and highlight criteria. The [README](../../../README.md) documents `editor.py` commands.
 
 ## From Recording to Delivery
 
@@ -54,7 +54,7 @@ For the closing, return to the original full-screen camera in the same orientati
 
 ## Channel Signature
 
-Use the [official channel animation](../../../assets/assinatura-fellyph-rozendo-cintra-blog.mov) in `assets/` at the repository root (ProRes 4444 `1920 × 1080`, 8 seconds at 30 fps with alpha channel). Overlay it starting from the first camera frame while keeping the narration start intact. The [FFmpeg filter](assets/signature.ffscript) takes the opening footage on input 0 and the signature on input 1, producing video output `[v]`. The graphic already occupies the bottom-left area of its canvas; the filter scales it and reserves space below for subtitles.
+Use the [official channel animation](../../../assets/channel-signature-fellyph-cintra.mov) in `assets/` at the repository root (ProRes 4444 `1920 × 1080`, 8 seconds at 30 fps with alpha channel). Overlay it starting from the first camera frame while keeping the narration start intact. The [FFmpeg filter](assets/signature.ffscript) takes the opening footage on input 0 and the signature on input 1, producing video output `[v]`. The graphic already occupies the bottom-left area of its canvas; the filter scales it and reserves space below for subtitles.
 
 Apply the signature only once. When revising an already signed version, check its manifest before compositing the opening. Verify an entrance frame, a full-banner frame, and a frame after exit. Preserve the original alpha channel. For any future artwork with an opaque black background, confirm first whether black belongs to the background or the artwork and use a localized mask only if needed.
 
@@ -70,6 +70,6 @@ Deliver the requested copy in chat. If the user asks for a file, save or update 
 ## Versions and Disk Space
 
 - Keep a rolling window of three revisions per recording. Export one playable version per approved change. Conversations, inspections, and technical tests reuse the existing version—never create duplicate copies of the same edit.
-- For a visual revision of a delivery, write the new `final.mp4` into a sibling folder under the project's `montagens/` directory (`projetos/<recording>/edicao/montagens/` or `projetos/<recording>/montagens/`), along with its manifest, QC report, and subtitles. A montage and its delivery inside the same revision folder count as one version. Record the source of reused compositions so working videos are not duplicated.
+- For a visual revision of a delivery, write the new `final.mp4` into a sibling folder under the project's `montagens/` directory (`projects/<recording>/edicao/montagens/` or `projects/<recording>/montagens/`), along with its manifest, QC report, and subtitles. A montage and its delivery inside the same revision folder count as one version. Record the source of reused compositions so working videos are not duplicated.
 - Use a temporary directory for experiments and segments. For a localized change (such as the opening or adding a blur to an already delivered version), re-encode only the affected segment between compatible keyframes and copy the remaining video and approved tracks. Publish the package after validating the output.
 - When planning and after finishing an export, run `python3 .agents/skills/edit-channel-video/scripts/versions.py <montagens-folder>` from the repository root. Starting at the third version, report the oldest candidate, its size, and what could be freed. If more than three exist, list everything older than the three most recent. Deletion always requires explicit user authorization of the specific files. Protect raw sources, signature assets, edit plans, transcripts, and compositions referenced by retained versions.

@@ -12,10 +12,10 @@ from pathlib import Path
 from string import Template
 from fractions import Fraction
 
-from edicao.midia import (assinatura, audio_editado, detectar_pausas, ff, ler, normalizar_e_montar,
-                          salvar, sondar, transcrever, video_editado)
-from edicao.plano import PERFIS, candidatos, exportar_legendas, legendas, relatorio, validar
-from edicao.qualidade import dimensoes, relatorio_qc
+from editing.media import (assinatura, audio_editado, detectar_pausas, ff, ler, normalizar_e_montar,
+                           salvar, sondar, transcrever, video_editado)
+from editing.plan import PERFIS, candidatos, exportar_legendas, legendas, relatorio, validar
+from editing.quality import dimensoes, relatorio_qc
 
 RAIZ = Path(__file__).resolve().parent
 
@@ -141,7 +141,7 @@ def efeitos(args):
             legendas_html.append(f'<div id="legenda-{i}" class="clip legenda" data-start="{a/1000:.3f}" '
                                  f'data-duration="{(b-a)/1000:.3f}" data-track-index="2">'
                                  f'<span>{html.escape(txt)}</span></div>')
-        modelo = (RAIZ/"edicao"/"composicao.html").read_text()
+        modelo = (RAIZ/"editing"/"composition.html").read_text()
         (pacote/"index.html").write_text(Template(modelo).substitute(
             largura=w, altura=h, duracao=dur, legendas="\n".join(legendas_html)))
         if saida.exists():
@@ -189,7 +189,8 @@ def main():
     p.add_argument("video", type=Path)
     p.add_argument("pasta", type=Path)
     p.add_argument("--perfil", choices=PERFIS, default="Educational")
-    p.add_argument("--modelo", type=Path, default=RAIZ/"modelos"/"ggml-base.bin")
+    p.add_argument("--modelo", type=Path,
+                   default=(RAIZ/"models"/"ggml-base.bin" if (RAIZ/"models"/"ggml-base.bin").exists() else RAIZ/"modelos"/"ggml-base.bin"))
     p.add_argument("--idioma", default="pt")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")

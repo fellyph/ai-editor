@@ -1,6 +1,9 @@
 .DS_Store
 __pycache__/
 *.pyc
+models/*.bin
+models/*.part
 modelos/*.bin
 modelos/*.part
+projects/
 projetos/
