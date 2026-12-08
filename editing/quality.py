@@ -3,6 +3,7 @@ import math
 import re
 from fractions import Fraction
 
+from .framing import mapear_intervalo
 from .media import detectar_pausas, ff, medir, sondar
 from .plan import PERFIS, tempo
 
@@ -13,7 +14,7 @@ def dimensoes(video):
     return (altura, largura) if abs(angulo) % 180 == 90 else (largura, altura)
 
 
-def relatorio_qc(arquivo, meta, itens, mantidos, cues):
+def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None):
     streams = sondar(arquivo)["streams"]
     v = next(s for s in streams if s["codec_type"] == "video")
     a = next(s for s in streams if s["codec_type"] == "audio")
@@ -30,7 +31,14 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues):
         problemas.append("Duração ou início das trilhas fora da tolerância. Conferir a sincronia.")
     if not math.isfinite(loud) or abs(loud+14) > .5 or pico > -1:
         problemas.append("Loudness ou true peak fora da meta ou sem medição finita.")
-    if [largura, altura] != meta["dimensoes"] or v.get("sample_aspect_ratio","1:1") != meta["sar"]:
+    dim_esperada = (
+        [composicao["output"]["width"], composicao["output"]["height"]]
+        if composicao
+        else list(meta["dimensoes"])
+    )
+    if [largura, altura] != dim_esperada or (
+        composicao is None and v.get("sample_aspect_ratio", "1:1") != meta["sar"]
+    ):
         problemas.append("A geometria da imagem difere da fonte.")
     if any(b > round(dv*1000+tolerancia*1000) for _,b,_ in cues):
         problemas.append("Há legendas além da duração medida.")
@@ -66,6 +74,14 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues):
     linhas += ["", "## Pausas na exportação", ""] + (descricao or ["Nenhuma acima do limite."])
     linhas += ["", "## Intervalos de imagem preta", ""]
     linhas += [f"- {a}–{b} s" for a,b in escuros] or ["Nenhum detectado."]
+    if composicao and composicao.get("blurs"):
+        desfoques = []
+        for bl in composicao["blurs"]:
+            motivo = bl.get("reason") or "Privacidade"
+            for ma, mb in mapear_intervalo(bl["start_ms"], bl["end_ms"], mantidos):
+                desfoques.append(f"- {tempo(ma)} – {tempo(mb)} · {motivo}")
+        linhas += ["", "## Intervalos desfocados (privacidade)", ""]
+        linhas += desfoques or ["Nenhum ativo nos trechos mantidos."]
     linhas += ["", "## Revisão audiovisual pendente", "",
                "- [ ] Ouvir as emendas e confirmar que as palavras e respirações estão inteiras.",
                "- [ ] Verificar sincronia labial, continuidade, cliques, estados da interface e resultados.",

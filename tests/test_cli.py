@@ -1,0 +1,282 @@
+"""Testes end-to-end do CLI editor.py com mídia sintética via FFmpeg."""
+from array import array
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+
+from editing.media import assinatura, ff, salvar, sondar
+
+RAIZ = Path(__file__).resolve().parent.parent
+EDITOR = RAIZ / "editor.py"
+WRAPPER_VERSIONS = RAIZ / ".agents" / "skills" / "edit-channel-video" / "scripts" / "versions.py"
+
+
+def _rodar_cli(*args: str | Path, check: bool = True) -> subprocess.CompletedProcess:
+    res = subprocess.run(
+        [sys.executable, str(EDITOR), *map(str, args)],
+        capture_output=True,
+        text=True,
+    )
+    if check and res.returncode != 0:
+        raise AssertionError(
+            f"editor.py {' '.join(map(str, args))} falhou (rc={res.returncode}):\n"
+            f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        )
+    return res
+
+
+def _criar_video_sintetico(path: Path, largura: int, altura: int, duracao_s: float, fps: int = 25) -> None:
+    ff(
+        "-f", "lavfi", "-i", f"testsrc2=s={largura}x{altura}:r={fps}:d={duracao_s}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duracao_s}",
+        "-af", "volume=-14dB",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        "-shortest",
+        path,
+    )
+
+
+def _gerar_rajadas(duracao_s: float, taxa: int = 8000, seed: int = 77) -> list[int]:
+    rng = random.Random(seed)
+    n = int(duracao_s * taxa)
+    amostras = [0] * n
+    t = 0.2
+    while t < duracao_s - 0.3:
+        largura = rng.uniform(0.12, 0.25)
+        freq = rng.uniform(220.0, 520.0)
+        amp = rng.uniform(10000.0, 18000.0)
+        i0 = int(t * taxa)
+        i1 = min(n, int((t + largura) * taxa))
+        for i in range(i0, i1):
+            env = math.sin(math.pi * (i - i0) / max(1, i1 - i0))
+            val = amp * env * (0.7 * math.sin(2 * math.pi * freq * i / taxa) + 0.3 * rng.uniform(-1, 1))
+            amostras[i] = max(-32767, min(32767, int(val)))
+        t += largura + rng.uniform(0.18, 0.40)
+    return amostras
+
+
+def _criar_mp4_com_audio(video_path: Path, amostras: list[int], taxa: int, tmp: Path) -> None:
+    wav_path = tmp / f"{video_path.stem}.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(taxa)
+        wf.writeframes(array("h", amostras).tobytes())
+    dur = len(amostras) / taxa
+    ff(
+        "-f", "lavfi", "-i", f"color=c=0x225588:s=160x120:r=25:d={dur:.3f}",
+        "-i", wav_path,
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-ar", "48000", "-b:a", "128k",
+        "-shortest",
+        video_path,
+    )
+
+
+def _extrair_revisao(plano_stdout: str) -> str:
+    m = re.search(r"revisão `([0-9a-f]{16})`", plano_stdout)
+    if not m:
+        raise AssertionError(f"Revisão não encontrada no plano:\n{plano_stdout}")
+    return m.group(1)
+
+
+class TestCLIEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _preparar_projeto_sintetico(self, fonte: Path) -> Path:
+        probe = sondar(fonte)
+        v = next(s for s in probe["streams"] if s["codec_type"] == "video")
+        a = next(s for s in probe["streams"] if s["codec_type"] == "audio")
+        dur_ms = round(float(probe["format"]["duration"]) * 1000)
+
+        projeto = self.tmp / "projeto"
+        tecnico = projeto / "_tecnico"
+        tecnico.mkdir(parents=True)
+
+        meta = {
+            "fonte": str(fonte.resolve()),
+            "sha256": assinatura(fonte),
+            "duracao_ms": dur_ms,
+            "video": v["index"],
+            "audio": a["index"],
+            "dimensoes": [v["width"], v["height"]],
+            "sar": v.get("sample_aspect_ratio", "1:1"),
+            "perfil": "Educational",
+            "limiar_db": -35,
+        }
+        palavras = [
+            {"inicio_ms": 200, "fim_ms": 900, "texto": "Olá"},
+            {"inicio_ms": 950, "fim_ms": 1700, "texto": "pessoal."},
+            {"inicio_ms": 2100, "fim_ms": 2900, "texto": "Vamos"},
+            {"inicio_ms": 2950, "fim_ms": 3700, "texto": "testar."},
+        ]
+        salvar(tecnico / "fonte.json", meta)
+        salvar(tecnico / "transcricao.json", palavras)
+        salvar(projeto / "decisoes.json", [])
+        return projeto
+
+    def test_fluxo_completo_composicao_efeitos_finalizar_e_versoes(self):
+        fonte = self.tmp / "tela.mp4"
+        _criar_video_sintetico(fonte, 640, 420, 4.0)
+        projeto = self._preparar_projeto_sintetico(fonte)
+
+        comp = {
+            "output": {"width": 640, "height": 360, "fps": 25},
+            "screen_crop": {"w": 640, "h": 360, "x": 0, "y": 60},
+            "blurs": [
+                {
+                    "start_ms": 500,
+                    "end_ms": 2500,
+                    "x": 20,
+                    "y": 20,
+                    "w": 160,
+                    "h": 40,
+                    "sigma": 15,
+                    "reason": "E-mail pessoal na barra superior",
+                }
+            ],
+        }
+        salvar(projeto / "composition.json", comp)
+
+        # 1. plano + montar
+        res_plano = _rodar_cli("plano", projeto)
+        rev = _extrair_revisao(res_plano.stdout)
+        _rodar_cli("montar", projeto, "--aprovar", rev)
+
+        montagem_dir = projeto / "montagens" / rev
+        mp4 = montagem_dir / "montagem.mp4"
+        self.assertTrue(mp4.is_file())
+
+        probe_mp4 = sondar(mp4)
+        v_mp4 = next(s for s in probe_mp4["streams"] if s["codec_type"] == "video")
+        self.assertEqual((v_mp4["width"], v_mp4["height"]), (640, 360))
+
+        reg = json.loads((montagem_dir / "registro.json").read_text(encoding="utf-8"))
+        self.assertEqual(reg["dimensoes_montagem"], [640, 360])
+        self.assertIn("composicao", reg)
+
+        qc = (montagem_dir / "qualidade.md").read_text(encoding="utf-8")
+        self.assertNotIn("A geometria da imagem difere da fonte.", qc)
+        self.assertIn("## Intervalos desfocados (privacidade)", qc)
+        self.assertIn("E-mail pessoal na barra superior", qc)
+
+        # 2. efeitos sem --burn-subtitles e com overlays.json automático
+        overlays = {
+            "width": 640,
+            "height": 360,
+            "overlays": [
+                {
+                    "type": "chapter-card",
+                    "start": 0.5,
+                    "duration": 2.0,
+                    "number": 1,
+                    "total": 3,
+                    "title": "Introdução",
+                    "subtitle": "Setup inicial",
+                }
+            ],
+        }
+        salvar(montagem_dir / "overlays.json", overlays)
+
+        _rodar_cli("efeitos", montagem_dir, "--aprovar-montagem")
+        hf_dir = montagem_dir / "hyperframes"
+        html_sem_legenda = (hf_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn('data-width="640" data-height="360"', html_sem_legenda)
+        self.assertNotIn('data-height="420"', html_sem_legenda)
+        self.assertIn("chapter-card", html_sem_legenda)
+        self.assertIn("Introdução", html_sem_legenda)
+        self.assertNotIn('class="clip legenda"', html_sem_legenda)
+        self.assertEqual(os.stat(mp4).st_ino, os.stat(hf_dir / "montagem.mp4").st_ino)
+
+        # 3. efeitos --burn-subtitles inclui .legenda
+        shutil.rmtree(hf_dir)
+        _rodar_cli("efeitos", montagem_dir, "--aprovar-montagem", "--burn-subtitles")
+        html_com_legenda = (hf_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn('class="clip legenda"', html_com_legenda)
+        self.assertIn("Olá pessoal.", html_com_legenda)
+
+        # 4. finalizar embute legendas mov_text com language=por e default=1
+        _rodar_cli("finalizar", montagem_dir, mp4)
+        entregas = list((montagem_dir / "entregas").iterdir())
+        self.assertEqual(len(entregas), 1)
+        final_mp4 = entregas[0] / "final.mp4"
+        self.assertTrue(final_mp4.is_file())
+
+        probe_final = sondar(final_mp4)
+        sub_streams = [s for s in probe_final["streams"] if s["codec_type"] == "subtitle"]
+        self.assertEqual(len(sub_streams), 1)
+        self.assertEqual(sub_streams[0]["codec_name"], "mov_text")
+        self.assertEqual(sub_streams[0].get("tags", {}).get("language"), "por")
+        self.assertEqual(sub_streams[0].get("disposition", {}).get("default"), 1)
+
+        qc_final = (entregas[0] / "qualidade.md").read_text(encoding="utf-8")
+        self.assertNotIn("A geometria da imagem difere da fonte.", qc_final)
+        self.assertIn("## Intervalos desfocados (privacidade)", qc_final)
+
+        # 5. qualidade CLI também respeita composicao
+        res_qc = _rodar_cli("qualidade", montagem_dir, final_mp4)
+        self.assertNotIn("A geometria da imagem difere da fonte.", res_qc.stdout)
+        self.assertIn("## Intervalos desfocados (privacidade)", res_qc.stdout)
+
+        # 6. versoes CLI e wrapper fino
+        res_versoes = _rodar_cli("versoes", projeto / "montagens")
+        self.assertIn("1 video revision(s)", res_versoes.stdout)
+        self.assertIn(rev, res_versoes.stdout)
+
+        res_wrapper = subprocess.run(
+            [sys.executable, str(WRAPPER_VERSIONS), str(projeto / "montagens")],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res_wrapper.stdout, res_versoes.stdout)
+
+    def test_sync_cli_escreve_composition_json_e_preserva_campos(self):
+        taxa = 8000
+        tela_sinal = _gerar_rajadas(7.0, taxa=taxa, seed=123)
+        # Câmera começa 800 ms depois da tela => offset_ms ~= +800
+        cam_sinal = tela_sinal[int(0.8 * taxa):]
+
+        tela_mp4 = self.tmp / "tela_sync.mp4"
+        cam_mp4 = self.tmp / "sony_a6700.mp4"
+        _criar_mp4_com_audio(tela_mp4, tela_sinal, taxa, self.tmp)
+        _criar_mp4_com_audio(cam_mp4, cam_sinal, taxa, self.tmp)
+
+        projeto = self._preparar_projeto_sintetico(tela_mp4)
+        # Pré-popula composition.json para garantir que campos existentes são preservados
+        salvar(projeto / "composition.json", {
+            "output": {"width": 1920, "height": 1080, "fps": 30},
+            "screen_crop": {"w": 1920, "h": 1080, "x": 0, "y": 40},
+        })
+
+        res = _rodar_cli("sync", projeto, cam_mp4)
+        self.assertIn("sony_a6700", res.stdout)
+
+        comp = json.loads((projeto / "composition.json").read_text(encoding="utf-8"))
+        self.assertEqual(comp["output"], {"width": 1920, "height": 1080, "fps": 30})
+        self.assertEqual(comp["screen_crop"], {"w": 1920, "h": 1080, "x": 0, "y": 40})
+        self.assertEqual(len(comp["cameras"]), 1)
+        cam_info = comp["cameras"][0]
+        self.assertEqual(cam_info["id"], "sony_a6700")
+        self.assertAlmostEqual(cam_info["offset_ms"], 800, delta=30)
+        self.assertGreater(cam_info["correlation"], 0.7)
+
+
+if __name__ == "__main__":
+    unittest.main()

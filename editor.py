@@ -2,20 +2,23 @@
 """Fluxo local de edição com decisões editoriais por revisão."""
 import argparse
 import hashlib
-import html
 import json
 import math
+import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
-from string import Template
 from fractions import Fraction
 
+from editing.framing import montar_video_composto, validar_composicao
 from editing.media import (assinatura, audio_editado, detectar_pausas, ff, ler, normalizar_e_montar,
                            salvar, sondar, transcrever, video_editado)
+from editing.overlays import gerar_composicao_html
 from editing.plan import PERFIS, candidatos, exportar_legendas, legendas, relatorio, validar
 from editing.quality import dimensoes, relatorio_qc
+from editing.sync import sincronizar_cameras
+from editing.versions import relatorio_versoes
 
 RAIZ = Path(__file__).resolve().parent
 
@@ -27,6 +30,18 @@ def revisao(dados):
 def carregar(pasta):
     return (ler(pasta/"_tecnico"/"fonte.json"), ler(pasta/"_tecnico"/"transcricao.json"),
             ler(pasta/"decisoes.json"))
+
+
+def carregar_composicao(pasta, duracao_ms):
+    caminho = pasta / "composition.json"
+    if not caminho.is_file():
+        return None
+    return validar_composicao(ler(caminho), duracao_ms)
+
+
+def revisao_projeto(meta, palavras, itens, comp=None):
+    dados = (meta, palavras, itens, comp) if comp is not None else (meta, palavras, itens)
+    return revisao(dados)
 
 
 def preparar(args):
@@ -80,9 +95,10 @@ def preparar(args):
 
 
 def plano(args):
-    dados = carregar(args.pasta)
-    cortes,_ = validar(*dados)
-    md = relatorio(dados[0],dados[2],cortes,revisao(dados))
+    meta, palavras, itens = carregar(args.pasta)
+    comp = carregar_composicao(args.pasta, meta["duracao_ms"])
+    cortes, _ = validar(meta, palavras, itens)
+    md = relatorio(meta, itens, cortes, revisao_projeto(meta, palavras, itens, comp))
     # Substituição atômica preserva qualquer arquivo externo referenciado por um link.
     with tempfile.NamedTemporaryFile(mode="w", dir=args.pasta, delete=False, encoding="utf-8") as f:
         f.write(md)
@@ -91,11 +107,12 @@ def plano(args):
 
 
 def montar(args):
-    meta, palavras, itens = dados = carregar(args.pasta)
-    codigo = revisao(dados)
+    meta, palavras, itens = carregar(args.pasta)
+    comp = carregar_composicao(args.pasta, meta["duracao_ms"])
+    codigo = revisao_projeto(meta, palavras, itens, comp)
     if args.aprovar != codigo:
         raise ValueError("A revisão mudou ou está incorreta. Gere e apresente o plano atualizado.")
-    cortes, mantidos = validar(*dados, aprovar=True)
+    cortes, mantidos = validar(meta, palavras, itens, aprovar=True)
     if assinatura(Path(meta["fonte"])) != meta["sha256"]:
         raise ValueError("O arquivo de origem mudou desde a análise.")
     saida = args.pasta/"montagens"/codigo
@@ -108,20 +125,64 @@ def montar(args):
         pacote.mkdir()
         audio, video = trabalho/"audio.flac", trabalho/"imagem.mp4"
         audio_editado(meta, mantidos, itens, audio, trabalho/"audio.ffscript")
-        video_editado(meta, cortes, video, trabalho/"video.ffscript")
+        if comp is not None:
+            montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ)
+        else:
+            video_editado(meta, cortes, video, trabalho/"video.ffscript")
         mp4 = pacote/"montagem.mp4"
         normalizar_e_montar(video, audio, mp4)
         # A tentativa intermediária fica fora da entrega.
         for resto in pacote.glob("mix-*.mp4"):
             resto.unlink()
-        cues = legendas(palavras,mantidos)
+        v_mp4 = next(s for s in sondar(mp4)["streams"] if s["codec_type"] == "video")
+        cues = legendas(palavras, mantidos)
         exportar_legendas(pacote, cues)
-        salvar(pacote/"registro.json", dict(revisao=codigo, fonte=meta, decisoes=itens,
-               mantidos=mantidos, legendas=cues, sha256_montagem=assinatura(mp4)))
-        (pacote/"plano-aprovado.md").write_text(relatorio(meta,itens,cortes,codigo))
-        (pacote/"qualidade.md").write_text(relatorio_qc(mp4,meta,itens,mantidos,cues))
+        reg = dict(
+            revisao=codigo,
+            fonte=meta,
+            decisoes=itens,
+            mantidos=mantidos,
+            legendas=cues,
+            sha256_montagem=assinatura(mp4),
+            dimensoes_montagem=list(dimensoes(v_mp4)),
+        )
+        if comp is not None:
+            reg["composicao"] = comp
+        salvar(pacote/"registro.json", reg)
+        (pacote/"plano-aprovado.md").write_text(relatorio(meta, itens, cortes, codigo), encoding="utf-8")
+        (pacote/"qualidade.md").write_text(
+            relatorio_qc(mp4, meta, itens, mantidos, cues, composicao=comp), encoding="utf-8"
+        )
         pacote.rename(saida)
     print(f"Primeira montagem, legendas e relatório em {saida.resolve()}.")
+
+
+def sincronizar(args):
+    meta = ler(args.pasta / "_tecnico" / "fonte.json")
+    cams = [c.resolve() for c in args.cameras]
+    resultados = sincronizar_cameras(Path(meta["fonte"]), cams, audio_tela=meta["audio"])
+    comp_path = args.pasta / "composition.json"
+    comp = ler(comp_path) if comp_path.is_file() else {}
+    if not isinstance(comp, dict):
+        raise ValueError("composition.json deve conter um objeto JSON.")
+    existentes = {
+        c["id"]: c for c in comp.get("cameras", [])
+        if isinstance(c, dict) and "id" in c
+    }
+    cameras = []
+    for res in resultados:
+        entrada = dict(res)
+        anterior = existentes.get(res["id"])
+        if anterior and "face_center" in anterior:
+            entrada["face_center"] = anterior["face_center"]
+        cameras.append(entrada)
+    comp["cameras"] = cameras
+    salvar(comp_path, comp)
+    print("| Câmera | Offset (ms) | Deriva (ms) | Correlação | Aviso |")
+    print("|---|---:|---:|---:|---|")
+    for res in resultados:
+        aviso = res.get("aviso") or "—"
+        print(f"| {res['id']} | {res['offset_ms']} | {res['drift_ms']} | {res['correlation']:.4f} | {aviso} |")
 
 
 def efeitos(args):
@@ -130,29 +191,39 @@ def efeitos(args):
     if assinatura(video) != reg["sha256_montagem"]:
         raise ValueError("O vídeo difere da montagem registrada.")
     saida = args.pasta/"hyperframes"
-    w,h = reg["fonte"]["dimensoes"]
-    dur = float(sondar(video)["format"]["duration"])
+    if saida.exists():
+        raise ValueError("A composição já existe. Abra a versão existente para editar.")
+    probe = sondar(video)
+    v = next(s for s in probe["streams"] if s["codec_type"] == "video")
+    w, h = dimensoes(v)
+    dur = float(probe["format"]["duration"])
+    overlays_spec = None
+    if args.overlays is not None:
+        overlays_spec = ler(args.overlays)
+    elif (args.pasta / "overlays.json").is_file():
+        overlays_spec = ler(args.pasta / "overlays.json")
+    cues = reg["legendas"] if args.burn_subtitles else None
+    conteudo = gerar_composicao_html(
+        w, h, dur, video_src="montagem.mp4",
+        legendas_cues=cues, overlays_spec=overlays_spec,
+    )
     with tempfile.TemporaryDirectory(dir=args.pasta) as tmp:
         pacote = Path(tmp)/"hyperframes"
         pacote.mkdir()
-        shutil.copyfile(video,pacote/"montagem.mp4")
-        legendas_html = []
-        for i,(a,b,txt) in enumerate(reg["legendas"]):
-            legendas_html.append(f'<div id="legenda-{i}" class="clip legenda" data-start="{a/1000:.3f}" '
-                                 f'data-duration="{(b-a)/1000:.3f}" data-track-index="2">'
-                                 f'<span>{html.escape(txt)}</span></div>')
-        modelo = (RAIZ/"editing"/"composition.html").read_text()
-        (pacote/"index.html").write_text(Template(modelo).substitute(
-            largura=w, altura=h, duracao=dur, legendas="\n".join(legendas_html)))
-        if saida.exists():
-            raise ValueError("A composição já existe. Abra a versão existente para editar.")
+        destino = pacote/"montagem.mp4"
+        try:
+            os.link(video, destino)
+        except OSError:
+            shutil.copyfile(video, destino)
+        (pacote/"index.html").write_text(conteudo, encoding="utf-8")
         pacote.rename(saida)
-    print(f"Composição com legendas da montagem aprovada em {saida.resolve()}.")
+    print(f"Composição HyperFrames da montagem aprovada em {saida.resolve()}.")
 
 
 def qualidade(args):
     reg = ler(args.pasta/"registro.json")
-    print(relatorio_qc(args.video,reg["fonte"],reg["decisoes"],reg["mantidos"],reg["legendas"]))
+    print(relatorio_qc(args.video, reg["fonte"], reg["decisoes"], reg["mantidos"],
+                       reg["legendas"], composicao=reg.get("composicao")))
 
 
 def finalizar(args):
@@ -172,14 +243,28 @@ def finalizar(args):
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
         pacote = Path(tmp)/"entrega"
         pacote.mkdir()
-        final = pacote/"final.mp4"
-        ff("-i", args.video, "-i", base, "-map", "0:v:0", "-map", "1:a:0",
-           "-c", "copy", "-movflags", "+faststart", final)
         exportar_legendas(pacote, reg["legendas"])
-        (pacote/"qualidade.md").write_text(relatorio_qc(final,reg["fonte"],reg["decisoes"],
-                                                       reg["mantidos"],reg["legendas"]))
+        final = pacote/"final.mp4"
+        if reg["legendas"]:
+            ff("-i", args.video, "-i", base, "-i", pacote/"legendas.srt",
+               "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
+               "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+               "-metadata:s:s:0", f"language={args.idioma_legenda}",
+               "-disposition:s:0", "default", "-movflags", "+faststart", final)
+        else:
+            ff("-i", args.video, "-i", base, "-map", "0:v:0", "-map", "1:a:0",
+               "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final)
+        (pacote/"qualidade.md").write_text(
+            relatorio_qc(final, reg["fonte"], reg["decisoes"], reg["mantidos"],
+                         reg["legendas"], composicao=reg.get("composicao")),
+            encoding="utf-8",
+        )
         pacote.rename(saida)
     print(f"Versão final com o áudio aprovado e relatório em {saida.resolve()}.")
+
+
+def versoes(args):
+    print(relatorio_versoes(args.pasta, limite=args.limite), end="")
 
 
 def main():
@@ -189,12 +274,15 @@ def main():
     p.add_argument("video", type=Path)
     p.add_argument("pasta", type=Path)
     p.add_argument("--perfil", choices=PERFIS, default="Educational")
-    p.add_argument("--modelo", type=Path,
-                   default=(RAIZ/"models"/"ggml-base.bin" if (RAIZ/"models"/"ggml-base.bin").exists() else RAIZ/"modelos"/"ggml-base.bin"))
+    p.add_argument("--modelo", type=Path, default=RAIZ/"models"/"ggml-base.bin")
     p.add_argument("--idioma", default="pt")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")
     p.set_defaults(func=preparar)
+    p = sub.add_parser("sync", help="sincronizar câmeras com a gravação de tela e atualizar composition.json")
+    p.add_argument("pasta", type=Path, help="pasta da análise")
+    p.add_argument("cameras", nargs="+", type=Path, help="arquivos de vídeo das câmeras")
+    p.set_defaults(func=sincronizar)
     p = sub.add_parser("plano", help="validar decisões e apresentar a revisão para aprovação")
     p.add_argument("pasta", type=Path)
     p.set_defaults(func=plano)
@@ -205,15 +293,25 @@ def main():
     p = sub.add_parser("efeitos", help="preparar composição HyperFrames após aprovar a montagem")
     p.add_argument("pasta", type=Path, help="pasta da montagem")
     p.add_argument("--aprovar-montagem", required=True, action="store_true")
+    p.add_argument("--burn-subtitles", action="store_true", default=False,
+                   help="incluir legendas queimadas na composição HTML")
+    p.add_argument("--overlays", type=Path,
+                   help="arquivo JSON de overlays (padrão: overlays.json na pasta da montagem, se existir)")
     p.set_defaults(func=efeitos)
     p = sub.add_parser("finalizar", help="combinar a composição visual com o áudio aprovado")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path, help="composição renderizada na mesma linha do tempo")
+    p.add_argument("--idioma-legenda", default="por",
+                   help="código ISO 639-2 do idioma da legenda (padrão: por)")
     p.set_defaults(func=finalizar)
     p = sub.add_parser("qualidade", help="medir novamente uma exportação MP4 da montagem")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path)
     p.set_defaults(func=qualidade)
+    p = sub.add_parser("versoes", help="listar revisões de vídeo e sugerir limpeza de disco")
+    p.add_argument("pasta", type=Path, help="diretório montagens da gravação")
+    p.add_argument("--limite", type=int, default=3, help="limite de revisões mantidas (padrão: 3)")
+    p.set_defaults(func=versoes)
     args = parser.parse_args()
     try:
         args.func(args)
