@@ -1,0 +1,544 @@
+"""Validação de composição, enquadramento facial, desfoque localizado e montagem composta."""
+from pathlib import Path
+
+from .media import ff, segundos, sondar
+
+LAYOUTS_VALIDOS = ("fullscreen_cam", "screen_pip", "fullscreen_screen")
+CANTOS_PIP_VALIDOS = ("bottom_right", "top_right")
+MARGEM_PIP = 24
+
+
+def _eh_int(valor) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def _par(n: int, minimo: int = 2) -> int:
+    return max(minimo, n - (n % 2))
+
+
+def _exigir_int(valor, nome: str, minimo: int | None = None, maximo: int | None = None) -> int:
+    if not _eh_int(valor):
+        raise ValueError(f"Campo '{nome}' deve ser inteiro (recebido: {valor!r}).")
+    if minimo is not None and valor < minimo:
+        raise ValueError(f"Campo '{nome}' deve ser >= {minimo} (recebido: {valor}).")
+    if maximo is not None and valor > maximo:
+        raise ValueError(f"Campo '{nome}' deve ser <= {maximo} (recebido: {valor}).")
+    return valor
+
+
+def _dimensoes_video(path: Path) -> tuple[int, int]:
+    dados = sondar(path)
+    for st in dados.get("streams", []):
+        if st.get("codec_type") == "video":
+            return int(st["width"]), int(st["height"])
+    raise ValueError(f"Nenhuma faixa de vídeo encontrada em {path}.")
+
+
+def validar_composicao(comp: dict, duracao_ms: int) -> dict:
+    """Valida e normaliza a configuração de composition.json."""
+    if not isinstance(comp, dict):
+        raise ValueError("Composição deve ser um dicionário.")
+    _exigir_int(duracao_ms, "duracao_ms", minimo=1)
+
+    out_raw = comp.get("output") or {}
+    if not isinstance(out_raw, dict):
+        raise ValueError("Campo 'output' deve ser um dicionário.")
+    out_w = _exigir_int(out_raw.get("width", 1920), "output.width", minimo=16)
+    out_h = _exigir_int(out_raw.get("height", 1080), "output.height", minimo=16)
+    out_fps = _exigir_int(out_raw.get("fps", 30), "output.fps", minimo=1, maximo=240)
+    if out_w % 2 or out_h % 2:
+        raise ValueError("output.width e output.height devem ser pares.")
+    output = {"width": out_w, "height": out_h, "fps": out_fps}
+
+    screen_crop = None
+    if comp.get("screen_crop") is not None:
+        sc = comp["screen_crop"]
+        if not isinstance(sc, dict):
+            raise ValueError("Campo 'screen_crop' deve ser um dicionário.")
+        screen_crop = {
+            "w": _exigir_int(sc.get("w"), "screen_crop.w", minimo=2),
+            "h": _exigir_int(sc.get("h"), "screen_crop.h", minimo=2),
+            "x": _exigir_int(sc.get("x"), "screen_crop.x", minimo=0),
+            "y": _exigir_int(sc.get("y"), "screen_crop.y", minimo=0),
+        }
+
+    signature = None
+    if comp.get("signature") is not None:
+        sig = comp["signature"]
+        if not isinstance(sig, dict):
+            raise ValueError("Campo 'signature' deve ser um dicionário.")
+        enabled = sig.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError("Campo 'signature.enabled' deve ser booleano.")
+        sig_path = sig.get("path", "assets/channel-signature-fellyph-cintra.mov")
+        if not isinstance(sig_path, str) or not sig_path.strip():
+            raise ValueError("Campo 'signature.path' deve ser texto não vazio.")
+        dur_s = sig.get("duration_s", 8.0)
+        if isinstance(dur_s, bool) or not isinstance(dur_s, (int, float)) or dur_s <= 0:
+            raise ValueError("Campo 'signature.duration_s' deve ser número > 0.")
+        signature = {"path": sig_path.strip(), "duration_s": float(dur_s), "enabled": enabled}
+
+    cams_raw = comp.get("cameras", [])
+    if not isinstance(cams_raw, list):
+        raise ValueError("Campo 'cameras' deve ser uma lista.")
+    cameras = []
+    cam_ids = set()
+    for i, c in enumerate(cams_raw):
+        if not isinstance(c, dict):
+            raise ValueError(f"cameras[{i}] deve ser um dicionário.")
+        cid = c.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise ValueError(f"cameras[{i}].id deve ser texto não vazio.")
+        if cid in cam_ids:
+            raise ValueError(f"ID de câmera duplicado: '{cid}'.")
+        cam_ids.add(cid)
+        cpath = c.get("path")
+        if not isinstance(cpath, str) or not cpath.strip():
+            raise ValueError(f"cameras[{i}].path deve ser texto não vazio.")
+        offset_ms = _exigir_int(c.get("offset_ms", 0), f"cameras[{i}].offset_ms")
+        fc = c.get("face_center")
+        if fc is not None:
+            if not isinstance(fc, (list, tuple)) or len(fc) != 2:
+                raise ValueError(f"cameras[{i}].face_center deve ter [cx, cy] ou null.")
+            fc = [
+                _exigir_int(fc[0], f"cameras[{i}].face_center[0]", minimo=0),
+                _exigir_int(fc[1], f"cameras[{i}].face_center[1]", minimo=0),
+            ]
+        cam_norm = dict(c)
+        cam_norm.update(id=cid, path=cpath.strip(), offset_ms=offset_ms, face_center=fc)
+        cameras.append(cam_norm)
+
+    default_pip_w = 420 if out_w >= 1920 else _par(max(64, int(out_w * 0.22)))
+    default_pip_h = 560 if out_h >= 1080 else _par(max(64, int(out_h * 0.52)))
+    default_pip_w = min(default_pip_w, out_w)
+    default_pip_h = min(default_pip_h, out_h)
+
+    segs_raw = comp.get("segments", [])
+    if not isinstance(segs_raw, list):
+        raise ValueError("Campo 'segments' deve ser uma lista.")
+    segments = []
+    for i, s in enumerate(segs_raw):
+        if not isinstance(s, dict):
+            raise ValueError(f"segments[{i}] deve ser um dicionário.")
+        a = _exigir_int(s.get("start_ms"), f"segments[{i}].start_ms", minimo=0, maximo=duracao_ms)
+        b = _exigir_int(s.get("end_ms"), f"segments[{i}].end_ms", minimo=0, maximo=duracao_ms)
+        if a >= b:
+            raise ValueError(f"segments[{i}] com intervalo inválido: {a}–{b}.")
+        layout = s.get("layout")
+        if layout not in LAYOUTS_VALIDOS:
+            raise ValueError(f"segments[{i}].layout inválido: {layout!r}. Use {LAYOUTS_VALIDOS}.")
+        cam_ref = s.get("camera")
+        if layout in ("fullscreen_cam", "screen_pip"):
+            if not isinstance(cam_ref, str) or cam_ref not in cam_ids:
+                raise ValueError(f"segments[{i}].camera '{cam_ref}' não existe em cameras.")
+        elif cam_ref is not None and (not isinstance(cam_ref, str) or cam_ref not in cam_ids):
+            raise ValueError(f"segments[{i}].camera '{cam_ref}' não existe em cameras.")
+
+        corner = s.get("pip_corner", "bottom_right")
+        if corner not in CANTOS_PIP_VALIDOS:
+            raise ValueError(f"segments[{i}].pip_corner inválido: {corner!r}.")
+        ps = s.get("pip_size", [default_pip_w, default_pip_h])
+        if not isinstance(ps, (list, tuple)) or len(ps) != 2:
+            raise ValueError(f"segments[{i}].pip_size deve ser [w, h].")
+        pw = _exigir_int(ps[0], f"segments[{i}].pip_size[0]", minimo=2, maximo=out_w)
+        ph = _exigir_int(ps[1], f"segments[{i}].pip_size[1]", minimo=2, maximo=out_h)
+        segments.append({
+            "start_ms": a,
+            "end_ms": b,
+            "layout": layout,
+            "camera": cam_ref,
+            "pip_corner": corner,
+            "pip_size": [_par(pw), _par(ph)],
+        })
+
+    segments.sort(key=lambda x: x["start_ms"])
+    for prev, curr in zip(segments, segments[1:]):
+        if curr["start_ms"] < prev["end_ms"]:
+            raise ValueError(
+                f"Segmentos sobrepostos: {prev['start_ms']}–{prev['end_ms']} e "
+                f"{curr['start_ms']}–{curr['end_ms']}."
+            )
+
+    blurs_raw = comp.get("blurs", [])
+    if not isinstance(blurs_raw, list):
+        raise ValueError("Campo 'blurs' deve ser uma lista.")
+    blurs = []
+    for i, bl in enumerate(blurs_raw):
+        if not isinstance(bl, dict):
+            raise ValueError(f"blurs[{i}] deve ser um dicionário.")
+        a = _exigir_int(bl.get("start_ms"), f"blurs[{i}].start_ms", minimo=0, maximo=duracao_ms)
+        b = _exigir_int(bl.get("end_ms"), f"blurs[{i}].end_ms", minimo=0, maximo=duracao_ms)
+        if a >= b:
+            raise ValueError(f"blurs[{i}] com intervalo inválido: {a}–{b}.")
+        x = _exigir_int(bl.get("x"), f"blurs[{i}].x", minimo=0)
+        y = _exigir_int(bl.get("y"), f"blurs[{i}].y", minimo=0)
+        w = _exigir_int(bl.get("w"), f"blurs[{i}].w", minimo=1)
+        h = _exigir_int(bl.get("h"), f"blurs[{i}].h", minimo=1)
+        sigma = _exigir_int(bl.get("sigma", 20), f"blurs[{i}].sigma", minimo=1, maximo=200)
+        reason = bl.get("reason", "")
+        if not isinstance(reason, str):
+            raise ValueError(f"blurs[{i}].reason deve ser texto.")
+        blurs.append({
+            "start_ms": a,
+            "end_ms": b,
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": h,
+            "sigma": sigma,
+            "reason": reason,
+        })
+
+    return {
+        "output": output,
+        "screen_crop": screen_crop,
+        "signature": signature,
+        "cameras": cameras,
+        "segments": segments,
+        "blurs": blurs,
+    }
+
+
+def calcular_recorte_rosto(
+    src_w: int,
+    src_h: int,
+    face_center: tuple[int, int] | None,
+    crop_w: int,
+    crop_h: int,
+) -> tuple[int, int, int, int]:
+    """Calcula (crop_w, crop_h, x, y) centralizado no rosto, limitado à origem e par."""
+    _exigir_int(src_w, "src_w", minimo=2)
+    _exigir_int(src_h, "src_h", minimo=2)
+    _exigir_int(crop_w, "crop_w", minimo=2)
+    _exigir_int(crop_h, "crop_h", minimo=2)
+
+    cw = _par(min(src_w, crop_w))
+    ch = _par(min(src_h, crop_h))
+    if face_center is None:
+        cx, cy = src_w // 2, src_h // 2
+    else:
+        cx, cy = int(face_center[0]), int(face_center[1])
+
+    max_x = max(0, src_w - cw)
+    max_y = max(0, src_h - ch)
+    x = max(0, min(max_x, cx - cw // 2))
+    y = max(0, min(max_y, cy - ch // 2))
+    x -= x % 2
+    y -= y % 2
+    return cw, ch, x, y
+
+
+def mapear_intervalo(
+    inicio_ms: int,
+    fim_ms: int,
+    mantidos: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Mapeia um intervalo do tempo original para intervalos no tempo da montagem."""
+    if inicio_ms >= fim_ms:
+        return []
+    resultado: list[tuple[int, int]] = []
+    pos_montagem = 0
+    for a, b in mantidos:
+        ov_a = max(inicio_ms, a)
+        ov_b = min(fim_ms, b)
+        if ov_a < ov_b:
+            ma = pos_montagem + (ov_a - a)
+            mb = pos_montagem + (ov_b - a)
+            if resultado and resultado[-1][1] == ma:
+                resultado[-1] = (resultado[-1][0], mb)
+            else:
+                resultado.append((ma, mb))
+        pos_montagem += b - a
+    return resultado
+
+
+def filtro_blurs(
+    blurs: list[dict],
+    entrada: str,
+    saida: str,
+    mantidos: list[tuple[int, int]] | None = None,
+) -> list[str]:
+    """Gera filtros FFmpeg de desfoque localizado (gblur) para a lista de blurs."""
+    ent = entrada.strip("[]")
+    sai = saida.strip("[]")
+    ativos: list[tuple[dict, list[tuple[int, int]]]] = []
+    for bl in blurs:
+        if mantidos is not None:
+            ivs = mapear_intervalo(bl["start_ms"], bl["end_ms"], mantidos)
+        else:
+            ivs = [(bl["start_ms"], bl["end_ms"])]
+        if ivs:
+            ativos.append((bl, ivs))
+
+    if not ativos:
+        return [] if ent == sai else [f"[{ent}]null[{sai}]"]
+
+    linhas: list[str] = []
+    atual = ent
+    for i, (bl, ivs) in enumerate(ativos):
+        prox = sai if i == len(ativos) - 1 else f"_blur_out_{i}"
+        base = f"_blur_base_{i}"
+        roi = f"_blur_roi_{i}"
+        borrado = f"_blur_g_{i}"
+        x, y, w, h = bl["x"], bl["y"], bl["w"], bl["h"]
+        sigma = bl.get("sigma", 20)
+        condicao = "+".join(f"between(t,{segundos(a)},{segundos(b)})" for a, b in ivs)
+        linhas.append(f"[{atual}]split=2[{base}][{roi}]")
+        linhas.append(f"[{roi}]crop={w}:{h}:{x}:{y},gblur=sigma={sigma}:steps=3[{borrado}]")
+        linhas.append(f"[{base}][{borrado}]overlay={x}:{y}:enable='{condicao}'[{prox}]")
+        atual = prox
+    return linhas
+
+
+def _particionar_fatias(
+    mantidos: list[tuple[int, int]],
+    segments: list[dict],
+) -> list[dict]:
+    """Interseca trechos mantidos com segments, preenchendo lacunas como fullscreen_screen."""
+    fatias: list[dict] = []
+    pos_montagem = 0
+    for ka, kb in mantidos:
+        cursor = ka
+        for seg in segments:
+            if seg["end_ms"] <= cursor:
+                continue
+            if seg["start_ms"] >= kb:
+                break
+            if seg["start_ms"] > cursor:
+                fim_lacuna = min(seg["start_ms"], kb)
+                fatias.append({
+                    "src_start": cursor,
+                    "src_end": fim_lacuna,
+                    "m_start": pos_montagem + (cursor - ka),
+                    "m_end": pos_montagem + (fim_lacuna - ka),
+                    "layout": "fullscreen_screen",
+                    "camera": None,
+                    "pip_corner": "bottom_right",
+                    "pip_size": [420, 560],
+                })
+                cursor = fim_lacuna
+            ov_a = max(cursor, seg["start_ms"])
+            ov_b = min(kb, seg["end_ms"])
+            if ov_a < ov_b:
+                fatias.append({
+                    "src_start": ov_a,
+                    "src_end": ov_b,
+                    "m_start": pos_montagem + (ov_a - ka),
+                    "m_end": pos_montagem + (ov_b - ka),
+                    "layout": seg["layout"],
+                    "camera": seg["camera"],
+                    "pip_corner": seg["pip_corner"],
+                    "pip_size": seg["pip_size"],
+                })
+                cursor = ov_b
+        if cursor < kb:
+            fatias.append({
+                "src_start": cursor,
+                "src_end": kb,
+                "m_start": pos_montagem + (cursor - ka),
+                "m_end": pos_montagem + (kb - ka),
+                "layout": "fullscreen_screen",
+                "camera": None,
+                "pip_corner": "bottom_right",
+                "pip_size": [420, 560],
+            })
+        pos_montagem += kb - ka
+    return fatias
+
+
+def _resolver_caminho(caminho: str, raiz: Path) -> Path:
+    p = Path(caminho)
+    return p if p.is_absolute() else raiz / p
+
+
+def _recorte_aspecto(src_w: int, src_h: int, alvo_w: int, alvo_h: int, zoom_rosto: bool) -> tuple[int, int]:
+    if src_w * alvo_h >= src_h * alvo_w:
+        ch = src_h
+        cw = int(src_h * alvo_w / alvo_h)
+    else:
+        cw = src_w
+        ch = int(src_w * alvo_h / alvo_w)
+    if zoom_rosto and src_w >= int(alvo_w * 1.2) and src_h >= int(alvo_h * 1.2):
+        fator = max(alvo_w / cw, 0.75)
+        cw = int(cw * fator)
+        ch = int(ch * fator)
+    return _par(cw), _par(ch)
+
+
+def montar_video_composto(
+    meta: dict,
+    comp: dict,
+    cortes: list[tuple[int, int]],
+    mantidos: list[tuple[int, int]],
+    saida: Path,
+    graph: Path,
+    raiz: Path,
+) -> None:
+    """Constrói e executa o filtergraph FFmpeg composto (recorte, blurs, câmeras e assinatura)."""
+    if not mantidos:
+        raise ValueError("A montagem precisa preservar pelo menos um trecho.")
+    norm = validar_composicao(comp, meta["duracao_ms"])
+    out_w = norm["output"]["width"]
+    out_h = norm["output"]["height"]
+    fps = norm["output"]["fps"]
+    raiz = Path(raiz)
+
+    cams_por_id = {c["id"]: c for c in norm["cameras"]}
+    fatias = _particionar_fatias(mantidos, norm["segments"]) if norm["segments"] else []
+
+    entradas: list = ["-i", meta["fonte"]]
+    cam_indices: dict[str, int] = {}
+    cam_dims: dict[str, tuple[int, int]] = {}
+    for fatia in fatias:
+        cid = fatia["camera"]
+        if cid and cid not in cam_indices:
+            cpath = _resolver_caminho(cams_por_id[cid]["path"], raiz)
+            if not cpath.is_file():
+                raise ValueError(f"Arquivo da câmera '{cid}' não encontrado: {cpath}")
+            cam_indices[cid] = len(entradas) // 2
+            entradas.extend(["-i", cpath])
+            cam_dims[cid] = _dimensoes_video(cpath)
+
+    sig = norm["signature"]
+    sig_idx = None
+    if sig and sig["enabled"]:
+        sig_path = _resolver_caminho(sig["path"], raiz)
+        if not sig_path.is_file():
+            raise ValueError(f"Arquivo de assinatura não encontrado: {sig_path}")
+        sig_idx = len(entradas) // 2
+        entradas.extend(["-i", sig_path])
+
+    filtros: list[str] = []
+    precisa_tela = (not fatias) or any(f["layout"] != "fullscreen_cam" for f in fatias)
+
+    if precisa_tela:
+        cadeia_tela: list[str] = []
+        if norm["screen_crop"]:
+            sc = norm["screen_crop"]
+            cadeia_tela.append(f"crop={sc['w']}:{sc['h']}:{sc['x']}:{sc['y']}")
+        cadeia_tela.extend([
+            f"fps={fps}",
+            f"scale=w={out_w}:h={out_h}:force_original_aspect_ratio=decrease:flags=lanczos",
+            f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black",
+            "setsar=1",
+            "format=yuv420p",
+        ])
+        pos_tela = ",".join(cadeia_tela)
+        v_idx = meta["video"]
+        if len(mantidos) == 1:
+            a, b = mantidos[0]
+            filtros.append(
+                f"[0:{v_idx}]trim=start={segundos(a)}:end={segundos(b)},"
+                f"setpts=PTS-STARTPTS,{pos_tela}[v_scr_raw]"
+            )
+        else:
+            split_pads = "".join(f"[t_in_{i}]" for i in range(len(mantidos)))
+            filtros.append(f"[0:{v_idx}]split={len(mantidos)}{split_pads}")
+            concat_in = []
+            for i, (a, b) in enumerate(mantidos):
+                filtros.append(
+                    f"[t_in_{i}]trim=start={segundos(a)}:end={segundos(b)},"
+                    f"setpts=PTS-STARTPTS[t_tr_{i}]"
+                )
+                concat_in.append(f"[t_tr_{i}]")
+            filtros.append(
+                "".join(concat_in)
+                + f"concat=n={len(mantidos)}:v=1:a=0,{pos_tela}[v_scr_raw]"
+            )
+        filtros.extend(filtro_blurs(norm["blurs"], "v_scr_raw", "v_screen", mantidos=mantidos))
+
+    if not fatias:
+        v_comp = "v_screen"
+    else:
+        usos_tela = [i for i, f in enumerate(fatias) if f["layout"] != "fullscreen_cam"]
+        mapa_tela: dict[int, str] = {}
+        if len(usos_tela) == 1:
+            mapa_tela[usos_tela[0]] = "v_screen"
+        elif len(usos_tela) > 1:
+            pads = "".join(f"[v_scr_{i}]" for i in usos_tela)
+            filtros.append(f"[v_screen]split={len(usos_tela)}{pads}")
+            for i in usos_tela:
+                mapa_tela[i] = f"v_scr_{i}"
+
+        seg_pads: list[str] = []
+        for i, f in enumerate(fatias):
+            layout = f["layout"]
+            if layout == "fullscreen_screen":
+                pad_t = mapa_tela[i]
+                filtros.append(
+                    f"[{pad_t}]trim=start={segundos(f['m_start'])}:end={segundos(f['m_end'])},"
+                    f"setpts=PTS-STARTPTS[seg_{i}]"
+                )
+            else:
+                cam = cams_por_id[f["camera"]]
+                cidx = cam_indices[f["camera"]]
+                cw_src, ch_src = cam_dims[f["camera"]]
+                cam_a = max(0, f["src_start"] - cam["offset_ms"])
+                cam_b = max(cam_a + 1, f["src_end"] - cam["offset_ms"])
+                fc = tuple(cam["face_center"]) if cam["face_center"] is not None else None
+
+                if layout == "fullscreen_cam":
+                    rw, rh = _recorte_aspecto(cw_src, ch_src, out_w, out_h, fc is not None)
+                    cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
+                    filtros.append(
+                        f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
+                        f"setpts=PTS-STARTPTS,fps={fps},"
+                        f"crop={cw}:{ch}:{cx}:{cy},"
+                        f"scale={out_w}:{out_h}:flags=lanczos,setsar=1,format=yuv420p[seg_{i}]"
+                    )
+                else:  # screen_pip
+                    pw, ph = f["pip_size"]
+                    pad_t = mapa_tela[i]
+                    filtros.append(
+                        f"[{pad_t}]trim=start={segundos(f['m_start'])}:end={segundos(f['m_end'])},"
+                        f"setpts=PTS-STARTPTS[bg_{i}]"
+                    )
+                    rw, rh = _recorte_aspecto(cw_src, ch_src, pw, ph, False)
+                    cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
+                    filtros.append(
+                        f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
+                        f"setpts=PTS-STARTPTS,fps={fps},"
+                        f"crop={cw}:{ch}:{cx}:{cy},hflip,"
+                        f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=yuv420p[pip_{i}]"
+                    )
+                    ox = max(0, out_w - pw - MARGEM_PIP)
+                    oy = (
+                        MARGEM_PIP
+                        if f["pip_corner"] == "top_right"
+                        else max(0, out_h - ph - MARGEM_PIP)
+                    )
+                    filtros.append(
+                        f"[bg_{i}][pip_{i}]overlay={ox}:{oy}:eof_action=pass[seg_{i}]"
+                    )
+            seg_pads.append(f"[seg_{i}]")
+
+        if len(seg_pads) == 1:
+            v_comp = "seg_0"
+        else:
+            filtros.append("".join(seg_pads) + f"concat=n={len(seg_pads)}:v=1:a=0[v_comp]")
+            v_comp = "v_comp"
+
+    if sig_idx is not None:
+        dur_s = f"{sig['duration_s']:g}"
+        filtros.append(f"[{sig_idx}:v]setpts=PTS-STARTPTS[_sig_anim]")
+        filtros.append(f"[{v_comp}]split=2[_sig_bg][_sig_ref]")
+        filtros.append(
+            "[_sig_anim][_sig_ref]scale=w='2*trunc(min(rw*0.80,rh*16/9*0.80)/2)':"
+            "h=-2:flags=lanczos,format=rgba[_sig_art]"
+        )
+        filtros.append(
+            "[_sig_bg][_sig_art]overlay=x='2*trunc(W/240)':y='2*trunc((H*0.81-h*0.91)/2)':"
+            f"eof_action=pass:repeatlast=0:enable='lt(t,{dur_s})'[v]"
+        )
+    else:
+        filtros.append(f"[{v_comp}]null[v]")
+
+    graph.write_text(";\n".join(filtros) + "\n", encoding="utf-8")
+    ff(
+        *entradas,
+        "-/filter_complex", graph,
+        "-map", "[v]",
+        "-r", fps,
+        "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p",
+        saida,
+    )
