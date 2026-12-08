@@ -11,10 +11,20 @@ The full editorial guidelines live in [EDITING-GUIDE.md](EDITING-GUIDE.md), and 
 Open this folder in your coding agent and ask, for example: *"Analyze the video at `/path/tutorial.mov` with the Educational profile and present the cut plan."* To run directly from the terminal at the repository root:
 
 ```sh
-python3 editor.py analisar "/path/tutorial.mov" projects/tutorial --perfil Educational
+python3 editor.py analisar "projects/tutorial/raw/screen.mkv" projects/tutorial/work --perfil Educational
 ```
 
-The final path argument must be a new folder. The original recording stays untouched wherever it already lives. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
+Recommended project layout: keep untouched source recordings in `projects/<slug>/raw/` and point `editor.py` at `projects/<slug>/work/` (which holds `_tecnico/`, `decisoes.json`, optional `composition.json`, `plano.md`, and `montagens/`). The final path argument to `analisar` must be a new folder. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
+
+### Multi-Camera Sync & Framing (`composition.json`)
+
+When recording separate 4K camera clips alongside the screen capture, align them against the reference narration track:
+
+```sh
+python3 editor.py sync projects/tutorial/work projects/tutorial/raw/P1160613.MP4
+```
+
+This writes camera offsets, drift measurements, and correlation scores into `projects/tutorial/work/composition.json`. You can also configure `output` (`width`, `height`, `fps`), `screen_crop` (for hiding the macOS menu bar), `signature` (`assets/channel-signature-fellyph-cintra.mov`), multi-cam `segments` (`fullscreen_cam`, `screen_pip`, `fullscreen_screen` with 4K `face_center`), and sensitive-data `blurs` in `composition.json`. When present, `plano`, `montar`, and `qualidade` validate and compile it automatically.
 
 | Profile | Minimum candidate pause | Total breath at splice |
 |---|---:|---:|
@@ -85,13 +95,13 @@ npx hyperframes@0.9.107 lint
 npx hyperframes@0.9.107 preview
 ```
 
-The composition includes a copy of the assembly and timed subtitles. Adjust layout in `index.html` to keep important UI areas unobstructed, and add titles, code/command pointers, progressive item lists, slide animations, or zooms in sync with narration. Render from the composition directory at the source frame rate:
+The composition hardlinks the assembly (avoiding duplicate video copies), reads the real `montagem.mp4` dimensions, and applies the shared channel theme (`editing/templates/theme.css`). Burned-in subtitle layers are off by default (pass `--burn-subtitles` to include them). To generate reusable motion graphics from data instead of hand-writing HTML, place an `overlays.json` file inside the montage folder (or pass `--overlays path/to/overlays.json`) using any of the six built-in types: `chapter-card`, `chapter-pill`, `url-pill`, `ui-zoom`, `progressive-list`, and `comparison-card`. Render from the composition directory at the source frame rate:
 
 ```sh
 npx hyperframes@0.9.107 render --fps 30 --output version-with-effects.mp4
 ```
 
-Back at the repository root, finalize the visual delivery. This step muxes the rendered video with the approved AAC audio track, preserving the mix even when HyperFrames upmixes a mono recording to stereo (use when the composition keeps the exact montage timeline):
+Back at the repository root, finalize the visual delivery. This step muxes the rendered video with the approved AAC audio track, exports `.srt`/`.vtt` sidecars, and embeds selectable `mov_text` soft subtitles (`--idioma-legenda por` by default; pass `--idioma-legenda eng` for English):
 
 ```sh
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
@@ -109,10 +119,10 @@ Higgsfield MCP is optional and credit usage requires explicit approval for each 
 
 - **Channel signature:** place the official transparent opening animation in `assets/` (ProRes 4444 with alpha).
 - **Privacy & sensitive data:** blur personal emails, API keys, tokens, and private notifications directly in FFmpeg from the first export (`montagem.mp4`), tracking scrolling and zooms.
-- **Rolling version window:** keep up to three revisions per recording and inspect disk usage with:
+- **Rolling version window:** keep up to three revisions per recording and inspect disk usage (including `hyperframes/` renders, deduplicating hardlinks) with:
 
 ```sh
-python3 .agents/skills/edit-channel-video/scripts/versions.py projects/tutorial/montagens
+python3 editor.py versoes projects/tutorial/work/montagens
 ```
 
 ## Dependencies

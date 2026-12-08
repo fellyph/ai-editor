@@ -80,10 +80,12 @@ On slides and demos with the presenter on the right, mirror the side camera hori
 
 At the closing, return to full-screen camera in the original orientation with centered face and synced screen-capture narration.
 
-Distribute HyperFrames animations and highlights every **1 to 2 minutes** (scaled to video length and speech beats), combining three patterns:
+Distribute HyperFrames animations and highlights every **1 to 2 minutes** (scaled to video length and speech beats), combining these patterns:
 1. **Code and command pointers:** glowing frames, pointer tags, or smooth zooms highlighting mentioned flags, commands, or outputs.
-2. **Progressive item lists:** cards, chips, or checklists entering item by item in sync with narration.
-3. **Dynamic slides:** animated hero stats and progressive block highlights matching the deck's visual palette while keeping cursors, controls, the side camera, and subtitles unobstructed.
+2. **URL labels and address tags:** clean, high-contrast animated URL tags/pills whenever a URL, domain, query parameter, or community link is mentioned aloud.
+3. **UI action zooms and graphics:** smooth zooms into the active UI region paired with graphic callouts (focus rings, arrows, highlight badges, or step labels) for demonstrated UI actions.
+4. **Progressive item lists:** cards, chips, or checklists entering item by item in sync with narration.
+5. **Dynamic slides:** animated hero stats and progressive block highlights matching the deck's visual palette while keeping cursors, controls, the side camera, and subtitles unobstructed.
 
 Preserve the presenter's real voice and appearance. Never use facial manipulation or voice cloning without authorization.
 
