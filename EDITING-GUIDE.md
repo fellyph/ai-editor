@@ -13,7 +13,7 @@ Apply these rules to every project unless specific instructions override them.
 - Generate word-level timestamps whenever available.
 - Validate temporal alignment.
 - Preserve the original audio track for final editing.
-- Store technical transcripts and artifacts in `_tecnico/`.
+- Store technical transcripts and artifacts in `_technical/`.
 
 ## 2. Pause Removal
 
@@ -74,11 +74,13 @@ Alternate framings according to the content:
 - Picture-in-Picture (portrait card on the right) for slides and demos.
 - Split-screen for comparisons.
 - Full-screen interface capture for technical details and terminals.
-- Smooth zooms to emphasize key details.
+- Smooth zooms on the screen recording to emphasize interface details.
 
-On slides and demos with the presenter on the right, mirror the side camera horizontally so gaze points toward the content. Preserve the original orientation of interfaces, text, slides, and the full-screen opening/closing camera. Center the presenter's face in both full-screen and portrait side-camera framings by measuring the real face coordinates in each 4K segment to compensate for posture shifts.
+On slides and demos with the presenter on the right, mirror the side camera horizontally so gaze points toward the content. Measure the face coordinates in each 4K segment to center the presenter in the portrait card. Keep interfaces, text and slides in their original orientation.
 
-At the closing, return to full-screen camera in the original orientation with centered face and synced screen-capture narration.
+For every full-screen camera shot, show the entire recorded frame in its original orientation. Scale it proportionally to fit the output and add padding if the aspect ratios differ. Skip automatic zoom, cropping and face centering, including when the same camera also feeds a portrait card.
+
+At the closing, return to full-screen camera with the original framing and synced screen-capture narration.
 
 Distribute HyperFrames animations and highlights every **1 to 2 minutes** (scaled to video length and speech beats), combining these patterns:
 1. **Code and command pointers:** glowing frames, pointer tags, or smooth zooms highlighting mentioned flags, commands, or outputs.

@@ -1,5 +1,6 @@
 """Testes de comportamento para editing.framing."""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -117,6 +118,55 @@ class TestMontarVideoComposto(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def test_tela_cheia_preserva_bordas_mesmo_com_rosto_fora_do_centro(self):
+        # A mesma câmera alimenta os dois layouts. Só a lateral deve recortar.
+        tela = self.tmp / "screen.mp4"
+        _gerar_video(tela, "black", 1, w=320, h=180)
+        for largura, altura, margem in ((3840, 2160, 0), (960, 720, 40)):
+            with self.subTest(largura=largura):
+                cam = self.tmp / f"camera-{largura}.mp4"
+                ff("-f", "lavfi", "-i", f"color=black:s={largura}x{altura}:r=10:d=1",
+                   "-vf", "drawbox=x=0:y=0:w=iw:h=ih:c=white:t=ih/16",
+                   "-c:v", "libx264", "-preset", "ultrafast", cam)
+                comp = {
+                    "output": {"width": 320, "height": 180, "fps": 10},
+                    "cameras": [{"id": "cam", "path": str(cam), "face_center": [100, 100]}],
+                    "segments": [
+                        {"start_ms": 0, "end_ms": 500, "layout": "fullscreen_cam", "camera": "cam"},
+                        {"start_ms": 500, "end_ms": 1000, "layout": "screen_pip", "camera": "cam",
+                         "pip_size": [80, 120]},
+                    ],
+                }
+                meta = {"fonte": str(tela), "video": 0, "duracao_ms": 1000}
+                saida = self.tmp / f"output-{largura}.mp4"
+                montar_video_composto(meta, comp, [], [(0, 1000)], saida, self.tmp / "graph.ff", self.tmp)
+                pixels = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-i", str(saida), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+                ])
+                for x, y in [(margem + 4, 90), (315 - margem, 90), (160, 4), (160, 175)]:
+                    self.assertGreater(pixels[y * 320 + x], 200)
+                if margem:
+                    self.assertLess(pixels[90 * 320 + 4], 20)
+                # O lado esquerdo da câmera aparece à direita no retrato espelhado.
+                self.assertGreater(pixels[(7 * 180 + 96) * 320 + 293], 200)
+                self.assertLess(pixels[(7 * 180 + 96) * 320 + 219], 20)
+
+    def test_cortes_fracionarios_nao_acumulam_quadros_antes_do_desfoque(self):
+        tela = self.tmp / "screen.mp4"
+        _gerar_video(tela, "blue", 3.0, w=160, h=90)
+        # Cada trecho inclui quatro quadros na fonte, mas os dez juntos
+        # devem ocupar 37 quadros e não deslocar a próxima máscara.
+        mantidos = [(i, i + 123) for i in range(0, 3000, 300)]
+        cortes = [(b, a + 300) for a, b in mantidos]
+        meta = {"fonte": str(tela), "video": 0, "duracao_ms": 3000}
+        comp = {
+            "output": {"width": 160, "height": 90, "fps": 30},
+            "blurs": [{"start_ms": 2700, "end_ms": 2823, "x": 0, "y": 0, "w": 80, "h": 40}],
+        }
+        saida = self.tmp / "assembly.mp4"
+        montar_video_composto(meta, comp, cortes, mantidos, saida, self.tmp / "graph.ff", self.tmp)
+        self.assertEqual(int(sondar(saida)["streams"][0]["nb_frames"]), 37)
 
     def test_fonte_unica_com_crop_blur_e_assinatura(self):
         tela = self.tmp / "tela.mp4"

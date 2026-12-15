@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Check an edit plan and map its cuts without rendering or printing transcript content."""
+import argparse
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT))
+
+from editor import carregar, carregar_composicao
+from editing.framing import mapear_intervalo
+from editing.plan import tempo, validar
+
+
+class PlanIssue(ValueError):
+    """Diagnostic containing only trusted labels, indices and dimensions."""
+
+
+def check_bounds(rect, width, height, field):
+    if rect["x"] + rect["w"] > width or rect["y"] + rect["h"] > height:
+        raise PlanIssue(f"{field} extends outside {width} × {height}.")
+
+
+def review(work):
+    meta, words, decisions = carregar(work)
+    incomplete = [str(i) for i, item in enumerate(decisions)
+                  if item.get("decisao") == "pendente" or not item.get("justificativa", "").strip()]
+    if incomplete:
+        raise PlanIssue("Pending decision or missing justificativa at zero-based indices "
+                        + ", ".join(incomplete))
+    # Use montar's stricter decision checks. This never approves or writes a revision.
+    cuts, kept = validar(meta, words, decisions, aprovar=True)
+    comp = carregar_composicao(work, meta["duracao_ms"])
+    if comp and comp["screen_crop"]:
+        check_bounds(comp["screen_crop"], *meta["dimensoes"], "screen_crop")
+
+    rows = []
+    removed = 0
+    for start, end in cuts:
+        rows.append(f"Cut {tempo(start)}–{tempo(end)} → {tempo(start - removed)}")
+        removed += end - start
+
+    if comp:
+        output = comp["output"]
+        for i, mask in enumerate(comp["blurs"]):
+            check_bounds(mask, output["width"], output["height"], f"blurs[{i}]")
+            intervals = mapear_intervalo(mask["start_ms"], mask["end_ms"], kept)
+            times = ", ".join(f"{tempo(a)}–{tempo(b)}" for a, b in intervals)
+            rows.append(f"blurs[{i}] → {times or 'removed by cuts'}")
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    args = parser.parse_args()
+    try:
+        rows = review(args.work)
+    except PlanIssue as error:
+        parser.error(str(error))
+    except (ValueError, KeyError, OSError, TypeError, AttributeError):
+        # The editor's validation errors can include the offending word or field value.
+        parser.error("Check project files and run editor.py plano locally. "
+                     "Details omitted for privacy.")
+    print("Source cuts and blur indices → planned montage times")
+    for row in rows:
+        print(row)
+
+
+if __name__ == "__main__":
+    main()

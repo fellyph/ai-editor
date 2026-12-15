@@ -1,6 +1,9 @@
 """Inventário de revisões de vídeo de uma gravação e recomendação de limpeza."""
 import argparse
+from itertools import chain
 from pathlib import Path
+
+from .paths import DELIVERIES, LEGACY, assembly_roots
 
 
 def _coletar_videos(revisao: Path) -> list[Path]:
@@ -9,7 +12,8 @@ def _coletar_videos(revisao: Path) -> list[Path]:
         revisao / "final.mp4",
         revisao / "hyperframes" / "montagem.mp4",
     ]
-    candidatos.extend(sorted(revisao.glob("entregas/*/final.mp4")))
+    for folder in (DELIVERIES, LEGACY[DELIVERIES]):
+        candidatos.extend(sorted(revisao.glob(f"{folder}/*/final.mp4")))
     candidatos.extend(sorted(revisao.glob("hyperframes/version-with-effects*.mp4")))
 
     vistos: set[Path] = set()
@@ -38,11 +42,12 @@ def _bytes_deduplicados(arquivos: list[Path]) -> int:
 def inventario(pasta: Path) -> list[dict]:
     """Lista revisões de vídeo em `pasta` ordenadas da mais antiga para a mais recente."""
     pasta = Path(pasta)
-    if not pasta.is_dir():
+    roots = assembly_roots(pasta)
+    if not roots:
         raise ValueError(f"Diretório de montagens não encontrado: {pasta}")
 
     revisoes: list[dict] = []
-    for rev in pasta.iterdir():
+    for rev in chain.from_iterable(root.iterdir() for root in roots):
         if rev.name.startswith(".") or rev.is_symlink() or not rev.is_dir():
             continue
         arquivos = _coletar_videos(rev)
@@ -70,7 +75,8 @@ def relatorio_versoes(pasta: Path, limite: int = 3) -> str:
         raise ValueError("limite deve ser um inteiro >= 1.")
     pasta = Path(pasta)
     revisoes = inventario(pasta)
-    linhas = [f"{len(revisoes)} video revision(s) in {pasta}"]
+    folders = ", ".join(map(str, assembly_roots(pasta)))
+    linhas = [f"{len(revisoes)} video revision(s) in {folders}"]
     for idx, rev in enumerate(revisoes, 1):
         linhas.append(f"{idx}. {rev['nome']} · {rev['mib_total']:.1f} MiB of video")
 
@@ -96,10 +102,10 @@ def relatorio_versoes(pasta: Path, limite: int = 3) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("montagens", type=Path, help="Diretório montagens da gravação")
+    parser.add_argument("assemblies", type=Path, help="Diretório assemblies da gravação")
     parser.add_argument("--limite", type=int, default=3, help="Limite de revisões mantidas")
     args = parser.parse_args()
-    print(relatorio_versoes(args.montagens, limite=args.limite), end="")
+    print(relatorio_versoes(args.assemblies, limite=args.limite), end="")
 
 
 if __name__ == "__main__":

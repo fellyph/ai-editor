@@ -105,8 +105,8 @@ class TestCLIEndToEnd(unittest.TestCase):
         a = next(s for s in probe["streams"] if s["codec_type"] == "audio")
         dur_ms = round(float(probe["format"]["duration"]) * 1000)
 
-        projeto = self.tmp / "projeto"
-        tecnico = projeto / "_tecnico"
+        projeto = self.tmp / "work"
+        tecnico = projeto / "_technical"
         tecnico.mkdir(parents=True)
 
         meta = {
@@ -130,6 +130,30 @@ class TestCLIEndToEnd(unittest.TestCase):
         salvar(tecnico / "transcricao.json", palavras)
         salvar(projeto / "decisoes.json", [])
         return projeto
+
+    def test_refaz_mixagem_apenas_com_imagem_verificada_da_mesma_revisao(self):
+        fonte = self.tmp / "screen.mp4"
+        _criar_video_sintetico(fonte, 320, 180, 4.2)
+        projeto = self._preparar_projeto_sintetico(fonte)
+        rev = _extrair_revisao(_rodar_cli("plano", projeto).stdout)
+        args = ("montar", projeto, "--aprovar", rev)
+        _rodar_cli(*args)
+        pasta = projeto / "assemblies" / rev
+        anterior = pasta.rename(self.tmp / "previous")
+        original = (anterior / "registro.json").read_text()
+        for campo in ("revisao", "sha256_montagem"):
+            reg = json.loads(original)
+            reg[campo] = "invalido"
+            salvar(anterior / "registro.json", reg)
+            erro = _rodar_cli(*args, "--reusar-video", anterior, check=False)
+            self.assertNotEqual(erro.returncode, 0)
+            self.assertIn("não corresponde", erro.stderr)
+            self.assertFalse(pasta.exists())
+        (anterior / "registro.json").write_text(original)
+        _rodar_cli(*args, "--reusar-video", anterior)
+        self.assertEqual((anterior / "legendas.srt").read_bytes(), (pasta / "legendas.srt").read_bytes())
+        streams = sondar(pasta / "montagem.mp4")["streams"]
+        self.assertAlmostEqual(float(streams[0]["duration"]), float(streams[1]["duration"]), delta=.04)
 
     def test_fluxo_completo_composicao_efeitos_finalizar_e_versoes(self):
         fonte = self.tmp / "tela.mp4"
@@ -159,7 +183,7 @@ class TestCLIEndToEnd(unittest.TestCase):
         rev = _extrair_revisao(res_plano.stdout)
         _rodar_cli("montar", projeto, "--aprovar", rev)
 
-        montagem_dir = projeto / "montagens" / rev
+        montagem_dir = projeto / "assemblies" / rev
         mp4 = montagem_dir / "montagem.mp4"
         self.assertTrue(mp4.is_file())
 
@@ -213,9 +237,9 @@ class TestCLIEndToEnd(unittest.TestCase):
 
         # 4. finalizar embute legendas mov_text com language=por e default=1
         _rodar_cli("finalizar", montagem_dir, mp4)
-        entregas = list((montagem_dir / "entregas").iterdir())
-        self.assertEqual(len(entregas), 1)
-        final_mp4 = entregas[0] / "final.mp4"
+        deliveries = list((montagem_dir / "deliveries").iterdir())
+        self.assertEqual(len(deliveries), 1)
+        final_mp4 = deliveries[0] / "final.mp4"
         self.assertTrue(final_mp4.is_file())
 
         probe_final = sondar(final_mp4)
@@ -225,7 +249,7 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertEqual(sub_streams[0].get("tags", {}).get("language"), "por")
         self.assertEqual(sub_streams[0].get("disposition", {}).get("default"), 1)
 
-        qc_final = (entregas[0] / "qualidade.md").read_text(encoding="utf-8")
+        qc_final = (deliveries[0] / "qualidade.md").read_text(encoding="utf-8")
         self.assertNotIn("A geometria da imagem difere da fonte.", qc_final)
         self.assertIn("## Intervalos desfocados (privacidade)", qc_final)
 
@@ -235,17 +259,28 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertIn("## Intervalos desfocados (privacidade)", res_qc.stdout)
 
         # 6. versoes CLI e wrapper fino
-        res_versoes = _rodar_cli("versoes", projeto / "montagens")
+        res_versoes = _rodar_cli("versoes", projeto / "assemblies")
         self.assertIn("1 video revision(s)", res_versoes.stdout)
         self.assertIn(rev, res_versoes.stdout)
 
         res_wrapper = subprocess.run(
-            [sys.executable, str(WRAPPER_VERSIONS), str(projeto / "montagens")],
+            [sys.executable, str(WRAPPER_VERSIONS), str(projeto / "assemblies")],
             capture_output=True,
             text=True,
             check=True,
         )
         self.assertEqual(res_wrapper.stdout, res_versoes.stdout)
+
+        # A mesma revisão em pastas legadas não deve gerar outra cópia.
+        (projeto / "_technical").rename(projeto / "_tecnico")
+        (montagem_dir / "deliveries").rename(montagem_dir / "entregas")
+        (projeto / "assemblies").rename(projeto / "montagens")
+        legacy = projeto / "montagens" / rev
+        self.assertEqual(_extrair_revisao(_rodar_cli("plano", projeto).stdout), rev)
+        self.assertNotEqual(_rodar_cli("montar", projeto, "--aprovar", rev, check=False).returncode, 0)
+        self.assertNotEqual(_rodar_cli("finalizar", legacy, legacy / "montagem.mp4", check=False).returncode, 0)
+        self.assertFalse((projeto / "assemblies").exists())
+        self.assertFalse((legacy / "deliveries").exists())
 
     def test_sync_cli_escreve_composition_json_e_preserva_campos(self):
         taxa = 8000

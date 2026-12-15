@@ -129,8 +129,11 @@ def normalizar_e_montar(video, audio, saida):
     for tentativa in range(2):
         medida = medir(audio, 0, alvo, pico)
         destino = saida.with_name(f"mix-{tentativa}.mp4")
+        # loudnorm pode deslocar o último bloco parcial. O áudio editado é
+        # contínuo, então derive os timestamps das amostras na taxa de saída.
+        filtro = normalizacao(medida, alvo, pico) + ",aresample=48000,asetpts=N/SR/TB"
         ff("-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-           "-af", normalizacao(medida, alvo, pico), "-ar", 48000, "-c:a", "aac",
+           "-af", filtro, "-ar", 48000, "-c:a", "aac",
            "-b:a", "256k", "-movflags", "+faststart", destino)
         final = medir(destino, 1)
         lufs, tp = float(final["input_i"]), float(final["input_tp"])

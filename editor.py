@@ -15,6 +15,7 @@ from editing.framing import montar_video_composto, validar_composicao
 from editing.media import (assinatura, audio_editado, detectar_pausas, ff, ler, normalizar_e_montar,
                            salvar, sondar, transcrever, video_editado)
 from editing.overlays import gerar_composicao_html
+from editing.paths import ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir
 from editing.plan import PERFIS, candidatos, exportar_legendas, legendas, relatorio, validar
 from editing.quality import dimensoes, relatorio_qc
 from editing.sync import sincronizar_cameras
@@ -28,7 +29,8 @@ def revisao(dados):
 
 
 def carregar(pasta):
-    return (ler(pasta/"_tecnico"/"fonte.json"), ler(pasta/"_tecnico"/"transcricao.json"),
+    tecnico = technical_dir(pasta)
+    return (ler(tecnico/"fonte.json"), ler(tecnico/"transcricao.json"),
             ler(pasta/"decisoes.json"))
 
 
@@ -69,8 +71,8 @@ def preparar(args):
     minimo,respiro = PERFIS[args.perfil]
     args.pasta.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.pasta.parent) as tmp:
-        projeto = Path(tmp)/"projeto"
-        tecnico = projeto/"_tecnico"
+        projeto = Path(tmp)/"project"
+        tecnico = projeto/TECHNICAL
         tecnico.mkdir(parents=True)
         palavras = transcrever(fonte, audio, tecnico, modelo, args.idioma)
         pausas = detectar_pausas(fonte, audio, minimo/1000, args.limiar_db, duracao)
@@ -115,17 +117,20 @@ def montar(args):
     cortes, mantidos = validar(meta, palavras, itens, aprovar=True)
     if assinatura(Path(meta["fonte"])) != meta["sha256"]:
         raise ValueError("O arquivo de origem mudou desde a análise.")
-    saida = args.pasta/"montagens"/codigo
-    if saida.exists():
-        raise ValueError(f"Esta montagem já existe em {saida}.")
+    saida = new_revision(args.pasta, ASSEMBLIES, codigo)
     saida.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
         trabalho = Path(tmp)
-        pacote = trabalho/"montagem"
+        pacote = trabalho/"assembly"
         pacote.mkdir()
         audio, video = trabalho/"audio.flac", trabalho/"imagem.mp4"
         audio_editado(meta, mantidos, itens, audio, trabalho/"audio.ffscript")
-        if comp is not None:
+        if args.reusar_video:
+            registro = ler(args.reusar_video/"registro.json")
+            video = args.reusar_video/"montagem.mp4"
+            if registro["revisao"] != codigo or assinatura(video) != registro["sha256_montagem"]:
+                raise ValueError("A imagem a reutilizar não corresponde à montagem desta revisão.")
+        elif comp is not None:
             montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ)
         else:
             video_editado(meta, cortes, video, trabalho/"video.ffscript")
@@ -158,7 +163,7 @@ def montar(args):
 
 
 def sincronizar(args):
-    meta = ler(args.pasta / "_tecnico" / "fonte.json")
+    meta = ler(technical_dir(args.pasta) / "fonte.json")
     cams = [c.resolve() for c in args.cameras]
     resultados = sincronizar_cameras(Path(meta["fonte"]), cams, audio_tela=meta["audio"])
     comp_path = args.pasta / "composition.json"
@@ -236,12 +241,10 @@ def finalizar(args):
     tolerancia = 1 / float(Fraction(video["avg_frame_rate"])) + .001
     if abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
         raise ValueError("A duração da composição difere da montagem aprovada. Revise a linha do tempo.")
-    saida = args.pasta/"entregas"/assinatura(args.video)[:16]
-    if saida.exists():
-        raise ValueError(f"A entrega já existe em {saida}.")
+    saida = new_revision(args.pasta, DELIVERIES, assinatura(args.video)[:16])
     saida.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
-        pacote = Path(tmp)/"entrega"
+        pacote = Path(tmp)/"delivery"
         pacote.mkdir()
         exportar_legendas(pacote, reg["legendas"])
         final = pacote/"final.mp4"
@@ -289,6 +292,8 @@ def main():
     p = sub.add_parser("montar", help="executar uma revisão aprovada")
     p.add_argument("pasta", type=Path)
     p.add_argument("--aprovar", required=True, metavar="REVISAO")
+    p.add_argument("--reusar-video", type=Path, metavar="PASTA",
+                   help="reutilizar a imagem verificada da mesma revisão ao refazer a mixagem")
     p.set_defaults(func=montar)
     p = sub.add_parser("efeitos", help="preparar composição HyperFrames após aprovar a montagem")
     p.add_argument("pasta", type=Path, help="pasta da montagem")
@@ -309,7 +314,7 @@ def main():
     p.add_argument("video", type=Path)
     p.set_defaults(func=qualidade)
     p = sub.add_parser("versoes", help="listar revisões de vídeo e sugerir limpeza de disco")
-    p.add_argument("pasta", type=Path, help="diretório montagens da gravação")
+    p.add_argument("pasta", type=Path, help="diretório assemblies da gravação")
     p.add_argument("--limite", type=int, default=3, help="limite de revisões mantidas (padrão: 3)")
     p.set_defaults(func=versoes)
     args = parser.parse_args()

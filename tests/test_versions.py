@@ -82,6 +82,17 @@ class TestVersions(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventario(self.tmp / "nao_existe")
 
+    def test_inventario_misto_preserva_revisoes_antigas(self):
+        older = self.tmp / "montagens" / "old"
+        newer = self.tmp / "assemblies" / "new"
+        _escrever_bytes(older / "entregas" / "one" / "final.mp4", 17)
+        self.assertEqual(inventario(newer.parent)[0]["caminho"], older)
+        _escrever_bytes(older / "deliveries" / "two" / "final.mp4", 13)
+        _escrever_bytes(newer / "deliveries" / "three" / "final.mp4", 42)
+        for root in (older.parent, newer.parent):
+            sizes = {r["caminho"]: r["bytes_total"] for r in inventario(root)}
+            self.assertEqual(sizes, {older: 30, newer: 42})
+
 
 if __name__ == "__main__":
     unittest.main()

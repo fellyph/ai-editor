@@ -150,6 +150,11 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
             "pip_corner": corner,
             "pip_size": [_par(pw), _par(ph)],
         })
+        if layout == "fullscreen_cam":
+            # Inclua o enquadramento na revisão para distinguir montagens antigas com zoom.
+            if s.get("framing", "fit") != "fit":
+                raise ValueError(f"segments[{i}].framing deve ser 'fit' em tela cheia.")
+            segments[-1]["framing"] = "fit"
 
     segments.sort(key=lambda x: x["start_ms"])
     for prev, curr in zip(segments, segments[1:]):
@@ -284,7 +289,7 @@ def filtro_blurs(
         sigma = bl.get("sigma", 20)
         condicao = "+".join(f"between(t,{segundos(a)},{segundos(b)})" for a, b in ivs)
         linhas.append(f"[{atual}]split=2[{base}][{roi}]")
-        linhas.append(f"[{roi}]crop={w}:{h}:{x}:{y},gblur=sigma={sigma}:steps=3[{borrado}]")
+        linhas.append(f"[{roi}]crop={w}:{h}:{x}:{y},gblur=sigma={sigma}:steps=3:enable='{condicao}'[{borrado}]")
         linhas.append(f"[{base}][{borrado}]overlay={x}:{y}:enable='{condicao}'[{prox}]")
         atual = prox
     return linhas
@@ -351,17 +356,13 @@ def _resolver_caminho(caminho: str, raiz: Path) -> Path:
     return p if p.is_absolute() else raiz / p
 
 
-def _recorte_aspecto(src_w: int, src_h: int, alvo_w: int, alvo_h: int, zoom_rosto: bool) -> tuple[int, int]:
+def _recorte_aspecto(src_w: int, src_h: int, alvo_w: int, alvo_h: int) -> tuple[int, int]:
     if src_w * alvo_h >= src_h * alvo_w:
         ch = src_h
         cw = int(src_h * alvo_w / alvo_h)
     else:
         cw = src_w
         ch = int(src_w * alvo_h / alvo_w)
-    if zoom_rosto and src_w >= int(alvo_w * 1.2) and src_h >= int(alvo_h * 1.2):
-        fator = max(alvo_w / cw, 0.75)
-        cw = int(cw * fator)
-        ch = int(ch * fator)
     return _par(cw), _par(ch)
 
 
@@ -383,21 +384,37 @@ def montar_video_composto(
     fps = norm["output"]["fps"]
     raiz = Path(raiz)
 
+    def quadro(ms):
+        # Primeiro quadro com timestamp >= ms, como nas condições de desfoque.
+        return (ms * fps + 999) // 1000
+
+    def ajustar_quadros(inicio, fim):
+        # Arredondar os limites na montagem, nunca a duração isolada do clipe.
+        n = quadro(fim) - quadro(inicio)
+        return (f"setpts=PTS-STARTPTS,fps={fps}:eof_action=pass,"
+                f"tpad=stop_mode=clone:stop=2,trim=end_frame={n}")
+
     cams_por_id = {c["id"]: c for c in norm["cameras"]}
     fatias = _particionar_fatias(mantidos, norm["segments"]) if norm["segments"] else []
 
     entradas: list = ["-i", meta["fonte"]]
     cam_indices: dict[str, int] = {}
     cam_dims: dict[str, tuple[int, int]] = {}
+    cam_busca: dict[str, int] = {}
     for fatia in fatias:
         cid = fatia["camera"]
         if cid and cid not in cam_indices:
             cpath = _resolver_caminho(cams_por_id[cid]["path"], raiz)
             if not cpath.is_file():
                 raise ValueError(f"Arquivo da câmera '{cid}' não encontrado: {cpath}")
-            cam_indices[cid] = len(entradas) // 2
-            entradas.extend(["-i", cpath])
-            cam_dims[cid] = _dimensoes_video(cpath)
+            cam_indices[cid] = len(cam_indices) + 1
+            # As fatias estão em ordem. Evite decodificar minutos de câmera
+            # 4K antes do primeiro uso de cada enquadramento.
+            busca = max(0, fatia["src_start"] - cams_por_id[cid]["offset_ms"] - 1000)
+            cam_busca[cid] = busca
+            entradas.extend(["-ss", segundos(busca), "-i", cpath])
+        if cid and fatia["layout"] == "screen_pip" and cid not in cam_dims:
+            cam_dims[cid] = _dimensoes_video(_resolver_caminho(cams_por_id[cid]["path"], raiz))
 
     sig = norm["signature"]
     sig_idx = None
@@ -405,7 +422,7 @@ def montar_video_composto(
         sig_path = _resolver_caminho(sig["path"], raiz)
         if not sig_path.is_file():
             raise ValueError(f"Arquivo de assinatura não encontrado: {sig_path}")
-        sig_idx = len(entradas) // 2
+        sig_idx = len(cam_indices) + 1
         entradas.extend(["-i", sig_path])
 
     filtros: list[str] = []
@@ -417,7 +434,6 @@ def montar_video_composto(
             sc = norm["screen_crop"]
             cadeia_tela.append(f"crop={sc['w']}:{sc['h']}:{sc['x']}:{sc['y']}")
         cadeia_tela.extend([
-            f"fps={fps}",
             f"scale=w={out_w}:h={out_h}:force_original_aspect_ratio=decrease:flags=lanczos",
             f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black",
             "setsar=1",
@@ -429,21 +445,23 @@ def montar_video_composto(
             a, b = mantidos[0]
             filtros.append(
                 f"[0:{v_idx}]trim=start={segundos(a)}:end={segundos(b)},"
-                f"setpts=PTS-STARTPTS,{pos_tela}[v_scr_raw]"
+                f"{ajustar_quadros(0, b-a)},{pos_tela}[v_scr_raw]"
             )
         else:
             split_pads = "".join(f"[t_in_{i}]" for i in range(len(mantidos)))
             filtros.append(f"[0:{v_idx}]split={len(mantidos)}{split_pads}")
             concat_in = []
+            pos = 0
             for i, (a, b) in enumerate(mantidos):
                 filtros.append(
                     f"[t_in_{i}]trim=start={segundos(a)}:end={segundos(b)},"
-                    f"setpts=PTS-STARTPTS[t_tr_{i}]"
+                    f"{ajustar_quadros(pos, pos+b-a)}[t_tr_{i}]"
                 )
+                pos += b-a
                 concat_in.append(f"[t_tr_{i}]")
             filtros.append(
                 "".join(concat_in)
-                + f"concat=n={len(mantidos)}:v=1:a=0,{pos_tela}[v_scr_raw]"
+                + f"concat=n={len(mantidos)}:v=1:a=0,settb=1/{fps},setpts=N,{pos_tela}[v_scr_raw]"
             )
         filtros.extend(filtro_blurs(norm["blurs"], "v_scr_raw", "v_screen", mantidos=mantidos))
 
@@ -463,41 +481,38 @@ def montar_video_composto(
         seg_pads: list[str] = []
         for i, f in enumerate(fatias):
             layout = f["layout"]
+            recorte_tela = (f"trim=start_frame={quadro(f['m_start'])}:"
+                            f"end_frame={quadro(f['m_end'])},setpts=PTS-STARTPTS")
             if layout == "fullscreen_screen":
                 pad_t = mapa_tela[i]
-                filtros.append(
-                    f"[{pad_t}]trim=start={segundos(f['m_start'])}:end={segundos(f['m_end'])},"
-                    f"setpts=PTS-STARTPTS[seg_{i}]"
-                )
+                filtros.append(f"[{pad_t}]{recorte_tela}[seg_{i}]")
             else:
                 cam = cams_por_id[f["camera"]]
                 cidx = cam_indices[f["camera"]]
-                cw_src, ch_src = cam_dims[f["camera"]]
-                cam_a = max(0, f["src_start"] - cam["offset_ms"])
-                cam_b = max(cam_a + 1, f["src_end"] - cam["offset_ms"])
-                fc = tuple(cam["face_center"]) if cam["face_center"] is not None else None
+                origem = cam["offset_ms"] + cam_busca[f["camera"]]
+                cam_a = max(0, f["src_start"] - origem)
+                cam_b = max(cam_a + 1, f["src_end"] - origem)
+                ajuste = ajustar_quadros(f["m_start"], f["m_end"])
 
                 if layout == "fullscreen_cam":
-                    rw, rh = _recorte_aspecto(cw_src, ch_src, out_w, out_h, fc is not None)
-                    cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
                     filtros.append(
                         f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
-                        f"setpts=PTS-STARTPTS,fps={fps},"
-                        f"crop={cw}:{ch}:{cx}:{cy},"
-                        f"scale={out_w}:{out_h}:flags=lanczos,setsar=1,format=yuv420p[seg_{i}]"
+                        f"{ajuste},"
+                        f"scale={out_w}:{out_h}:force_original_aspect_ratio=decrease:"
+                        f"force_divisible_by=2:flags=lanczos,"
+                        f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[seg_{i}]"
                     )
                 else:  # screen_pip
                     pw, ph = f["pip_size"]
                     pad_t = mapa_tela[i]
-                    filtros.append(
-                        f"[{pad_t}]trim=start={segundos(f['m_start'])}:end={segundos(f['m_end'])},"
-                        f"setpts=PTS-STARTPTS[bg_{i}]"
-                    )
-                    rw, rh = _recorte_aspecto(cw_src, ch_src, pw, ph, False)
+                    filtros.append(f"[{pad_t}]{recorte_tela}[bg_{i}]")
+                    cw_src, ch_src = cam_dims[f["camera"]]
+                    fc = tuple(cam["face_center"]) if cam["face_center"] is not None else None
+                    rw, rh = _recorte_aspecto(cw_src, ch_src, pw, ph)
                     cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
                     filtros.append(
                         f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
-                        f"setpts=PTS-STARTPTS,fps={fps},"
+                        f"{ajuste},"
                         f"crop={cw}:{ch}:{cx}:{cy},hflip,"
                         f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=yuv420p[pip_{i}]"
                     )
@@ -515,7 +530,7 @@ def montar_video_composto(
         if len(seg_pads) == 1:
             v_comp = "seg_0"
         else:
-            filtros.append("".join(seg_pads) + f"concat=n={len(seg_pads)}:v=1:a=0[v_comp]")
+            filtros.append("".join(seg_pads) + f"concat=n={len(seg_pads)}:v=1:a=0,settb=1/{fps},setpts=N[v_comp]")
             v_comp = "v_comp"
 
     if sig_idx is not None:

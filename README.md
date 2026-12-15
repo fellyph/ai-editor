@@ -14,7 +14,9 @@ Open this folder in your coding agent and ask, for example: *"Analyze the video 
 python3 editor.py analisar "projects/tutorial/raw/screen.mkv" projects/tutorial/work --perfil Educational
 ```
 
-Recommended project layout: keep untouched source recordings in `projects/<slug>/raw/` and point `editor.py` at `projects/<slug>/work/` (which holds `_tecnico/`, `decisoes.json`, optional `composition.json`, `plano.md`, and `montagens/`). The final path argument to `analisar` must be a new folder. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
+Recommended project layout: keep untouched source recordings in `projects/<slug>/raw/` and point `editor.py` at `projects/<slug>/work/` (which holds `_technical/`, `decisoes.json`, optional `composition.json`, `plano.md`, and `assemblies/`). The final path argument to `analisar` must be a new folder. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
+
+New revisions go to `work/assemblies/<revision>/` and final exports to `deliveries/<hash>/` inside that revision. Existing `_tecnico/`, `montagens/` and `entregas/` directories remain readable in place. The version report includes both layouts.
 
 ### Multi-Camera Sync & Framing (`composition.json`)
 
@@ -24,7 +26,9 @@ When recording separate 4K camera clips alongside the screen capture, align them
 python3 editor.py sync projects/tutorial/work projects/tutorial/raw/P1160613.MP4
 ```
 
-This writes camera offsets, drift measurements, and correlation scores into `projects/tutorial/work/composition.json`. You can also configure `output` (`width`, `height`, `fps`), `screen_crop` (for hiding the macOS menu bar), `signature` (`assets/channel-signature-fellyph-cintra.mov`), multi-cam `segments` (`fullscreen_cam`, `screen_pip`, `fullscreen_screen` with 4K `face_center`), and sensitive-data `blurs` in `composition.json`. When present, `plano`, `montar`, and `qualidade` validate and compile it automatically.
+This writes camera offsets, drift measurements, and correlation scores into `projects/tutorial/work/composition.json`. You can also configure `output` (`width`, `height`, `fps`), `screen_crop` (for hiding the macOS menu bar), `signature` (`assets/channel-signature-fellyph-cintra.mov`), multi-cam `segments` (`fullscreen_cam`, `screen_pip`, `fullscreen_screen`), and sensitive-data `blurs` in `composition.json`. When present, `plano`, `montar`, and `qualidade` validate and compile it automatically.
+
+`fullscreen_cam` preserves the full camera image without zoom or mirroring. The default `"framing": "fit"` scales it proportionally and adds padding if the aspect ratios differ. Only `screen_pip` uses the camera’s `face_center` coordinates to crop and mirror the portrait view.
 
 | Profile | Minimum candidate pause | Total breath at splice |
 |---|---:|---:|
@@ -36,8 +40,8 @@ The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when
 
 ## Reviewing the Edit Plan
 
-1. Open `projects/tutorial/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
-2. Check `_tecnico/transcricao.json` while listening to the original audio. Each entry stores text and timestamps in milliseconds. Whisper's estimated boundaries can drift into silence—fix names, technical terms, and alignment before approving. The 16 kHz mono WAV and raw Whisper JSON are stored in `_tecnico/`.
+1. Open `projects/tutorial/work/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
+2. Check `_technical/transcricao.json` while listening to the original audio. Each entry stores text and timestamps in milliseconds. Whisper's estimated boundaries can drift into silence—fix names, technical terms, and alignment before approving. The 16 kHz mono WAV and raw Whisper JSON are stored in `_technical/`.
 3. Watch the relevant sections in the original video. In `decisoes.json`, set each candidate to `preservar` (keep) or `cortar` (cut) and fill in `justificativa`. Keep pauses that serve emphasis, reading time, or on-screen demos. Repetition alerts compare sentence openings and hesitation alerts look for filler vocalizations; picking the best take always requires listening to the context.
 4. Add manual editorial decisions if needed. All timestamps refer to the original recording. To remove a retaken line, use `"tipo": "repetição"` and set boundaries between words. To attenuate a loud noise without changing the video, add an entry like:
 
@@ -58,7 +62,7 @@ The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when
 Generate and present the updated plan. This command validates timestamps, detects overlapping cuts, and ensures no cut slices through a word. The report shows original duration, estimated edited duration, reduction percentage, and the revision hash:
 
 ```sh
-python3 editor.py plano projects/tutorial
+python3 editor.py plano projects/tutorial/work
 ```
 
 ## First Assembly
@@ -66,12 +70,12 @@ python3 editor.py plano projects/tutorial
 Once the presented plan is explicitly approved, replace `REVISION_CODE` with the printed hash:
 
 ```sh
-python3 editor.py montar projects/tutorial --aprovar REVISION_CODE
+python3 editor.py montar projects/tutorial/work --aprovar REVISION_CODE
 ```
 
 Any change to decisions or the transcript produces a new revision hash. The editor also verifies the SHA-256 of the source file. Assembly uses the selected audio track, applies short crossfades at splices, and measures edited audio before loudness normalization (target: `-14 LUFS`, max true peak `-1 dBTP`). It re-measures the exported AAC stream and applies a follow-up adjustment if needed.
 
-The folder `projects/tutorial/montagens/REVISION_CODE/` contains:
+The folder `projects/tutorial/work/assemblies/REVISION_CODE/` contains:
 
 | File | Purpose |
 |---|---|
@@ -81,14 +85,16 @@ The folder `projects/tutorial/montagens/REVISION_CODE/` contains:
 | `registro.json` | Source metadata, kept intervals, subtitles, and assembly hash |
 | `qualidade.md` | Audio/video durations, sync tolerance, LUFS, true peak, pauses, black frames, and geometry |
 
-Finish the audiovisual QC checklist by watching splices, UI actions, and subtitles. Automated checks catch technical deviations; lip sync and demo continuity require visual inspection.
+Finish the audiovisual QC checklist by watching splices, UI actions, and subtitles. Check the first and last frames of browser transitions at full size, including the tab title and address bar.
+
+For an audio-only retry after a failed mix, keep the previous package in a separate working directory and pass its path to `montar` with `--reusar-video PATH`. The output directory must be free. The editor checks the revision code and MP4 hash before copying the video stream and rebuilding the audio from the source. Changes to cuts or masks require a fresh render.
 
 ## Visual Effects and Animations with HyperFrames
 
 After watching and approving the first assembly, scaffold the HyperFrames composition:
 
 ```sh
-montagem=projects/tutorial/montagens/REVISION_CODE
+montagem=projects/tutorial/work/assemblies/REVISION_CODE
 python3 editor.py efeitos "$montagem" --aprovar-montagem
 cd "$montagem/hyperframes"
 npx hyperframes@0.9.107 lint
@@ -107,7 +113,7 @@ Back at the repository root, finalize the visual delivery. This step muxes the r
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
 
-The final video, subtitles, and QC report are written to a new folder under `entregas/`. To measure any other MP4 (including an export with an intentional new mix), run:
+The final video, subtitles, and QC report are written to a new folder under `deliveries/`. To measure any other MP4 (including an export with an intentional new mix), run:
 
 ```sh
 python3 editor.py qualidade "$montagem" /path/export.mp4
@@ -122,7 +128,7 @@ Higgsfield MCP is optional and credit usage requires explicit approval for each 
 - **Rolling version window:** keep up to three revisions per recording and inspect disk usage (including `hyperframes/` renders, deduplicating hardlinks) with:
 
 ```sh
-python3 editor.py versoes projects/tutorial/work/montagens
+python3 editor.py versoes projects/tutorial/work/assemblies
 ```
 
 ## Dependencies
