@@ -4,7 +4,7 @@ Start from the visually reviewed, user-approved `$montage/montagem.mp4` and its 
 
 ## Plan overlays
 
-Write `$montage/overlays.json`. Use the actual montage dimensions, **seconds after cuts** for `start` and `duration`, and output pixels for rings. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
+Write `$montage/overlays.json`. Use montage dimensions and output pixels for rings. Give each beat a duration in seconds and exactly one of `start` (seconds after cuts), `source_ms` (original milliseconds) or `anchor_text` (unique phrase in the approved transcript). Recheck placement after cuts. See the [HyperFrames catalog](catalog.md) for styling, sound and timing. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
 
 ```json
 {
@@ -26,13 +26,29 @@ Choose from the [supported types](../../../../editing/overlays.py).
 - `chapter-card` and `chapter-pill` take `number`, `total` and `title`. The card accepts `subtitle`. Use them at topic changes.
 - `comparison-card` takes `columns` with `heading` and a list of `points` per column. Use it for comparisons the presenter actually makes.
 
+## Optional 3D scenes
+
+- Inspect the approved montage frame by frame at both ends of a slide. Record the first visible frame and the first frame of the following slide. Use the difference divided by the montage frame rate for a full-slide effect. Keep short cues tied to the relevant phrase. Count a sustained scene as one intervention and avoid stacking unrelated cues over it.
+- Measure the relevant diagram area in output pixels. Replace its icons and arrows together, retaining their meaning and labels. Leave the slide title, supporting text, presenter and subtitle area readable. Never replace a live demonstration with invented UI.
+- Build original geometry with perspective, lighting and restrained motion, for example with local Three.js inside the HyperFrames scaffold. Drive it from a seekable timeline so a frame looks the same when previewed or rendered out of order. Use the slide palette. For long scenes, change the focus at spoken milestones such as connection, authentication and reply.
+- Use a supported overlay type for scheduling. Store custom scene data such as bounds and narration beats in the revision's JSON. The scaffold does not render custom fields automatically. Read them from that JSON when adapting the generated clips. Keep the editable scene files and the exact spec with the revision.
+- Preview the entrance, each change of state and the exit over real footage at delivery size. Check for clipped geometry, moving elements crossing text, exposed original icons and spill onto the next slide. A hard slide change can cut directly from the last animated frame.
+
 ## Render and finalize
 
+After montage approval, use the built-in graphics workflow for ordinary interventions. Inspect `storyboard.html` at full size before rendering. For custom 3D scenes use the editable scaffold below and review the actual scene.
+
 ```sh
-python3 editor.py efeitos "$montage" --aprovar-montagem
+python3 editor.py storyboard "$montage"
+python3 editor.py efeitos "$montage" --aprovar-montagem --incremental
+python3 editor.py finalizar "$montage" "$visual"
 ```
 
-Add `--burn-subtitles` only on explicit request. `efeitos` scaffolds once. For a revision, preserve prior work. If `hyperframes/` already exists, changing the JSON alone will not refresh its HTML. Generate a fresh scaffold in a temporary directory under `work/` with a copy of `registro.json`, a hardlink to the unchanged `montagem.mp4` and the revised `overlays.json`. Keep the revised spec associated with the delivery. Finalize against the original approved montage directory.
+Set `visual` to the printed MP4. Re-run after edits to reuse unchanged transparent clips. For UHD use `--incremental --uhd` and pass the printed MOV to `finalizar` with `--camada-4k`. Keep the full-HD coordinates for that workflow. Prefer `--encoder libx264` when output size matters. `auto` tries VideoToolbox on macOS and falls back to software.
+
+For custom HTML, run `python3 editor.py efeitos "$montage" --aprovar-montagem`. Use the printed scaffold directory. Repeated scaffolds preserve hand-edited files. Add `--burn-subtitles` only on explicit request.
+
+Keep the native 4K layer and its matching spec for subsequent subtitle or audio revisions. With the same encoder, `finalizar --camada-4k` can verify and copy the existing 4K video. It checks the decoded AAC samples and their timing against the measured track before publication. For an optimization that should preserve every pixel, verify the result with `python3 editor.py qualidade "$montage" "$final" --comparar-video "$baseline"` using the previous UHD MP4. This video comparison is separate from editorial and privacy review.
 
 From the repository root, set `hf` to the scaffold's `hyperframes/` folder, `fps` to the measured montage rate and `render` to a fresh filename such as `version-with-effects-02.mp4`. Lint and inspect the preview before rendering. Stop the preview when done.
 
@@ -46,6 +62,14 @@ From the repository root, set `hf` to the scaffold's `hyperframes/` folder, `fps
 python3 editor.py finalizar "$montage" "$hf/$render"
 ```
 
-Check the rendered video matches the approved timing to within one frame. For a requested final without effects, pass `"$montage/montagem.mp4"` as the second argument to `finalizar`. The CLI copies approved AAC audio, generates SRT/VTT sidecars and embeds selectable `mov_text` when cues exist. Subtitle language defaults to `por`. Pass `--idioma-legenda eng` for English. Check for duplicate captions during playback when burning subtitles.
+For a compact transparent layer, use the following commands in place of the MP4 render above. Keep the original montage times in `$spec`. In the scaffold, remove the base video and audio, set a transparent background and place the clips consecutively in spec order. Match the root duration to the sum of their frame counts divided by the frame rate. The layer must contain exactly the sum of `round(duration * fps)` for the individual clips. Check the alpha channel, dimensions and frame rate before applying it. Set `visual` to the new MP4 path printed by `efeitos`.
+
+```sh
+(cd "$hf" && npx hyperframes@0.9.107 render --fps "$fps" --format mov --output graphics.mov)
+python3 editor.py efeitos "$montage" --aprovar-montagem --overlays "$spec" --camada "$hf/graphics.mov"
+python3 editor.py finalizar "$montage" "$visual"
+```
+
+Check the rendered video matches the approved timing to within one frame. For a requested final without effects, pass `"$montage/montagem.mp4"` as the second argument to `finalizar`. The CLI copies approved AAC audio unless explicit WAV cues request a new mix, generates SRT/VTT sidecars and embeds selectable `mov_text` when cues exist. Subtitle language defaults to `por`. Pass `--idioma-legenda eng` for English. Check for duplicate captions during playback when burning subtitles.
 
 Use the printed `$montage/deliveries/<hash>/` destination. Complete [quality control](../SKILL.md#quality-control), recheck disk usage and deliver links to `final.mp4`, both sidecars and `qualidade.md`. Report any remaining limitations.

@@ -4,6 +4,11 @@ import json
 import math
 import re
 import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ENCODERS = ("auto", "videotoolbox", "libx264")
 
 
 def executar(args):
@@ -54,13 +59,19 @@ def detectar_pausas(path, audio, minimo, limiar, duracao_ms=None):
     return pausas
 
 
-def transcrever(fonte, audio, tecnico, modelo, idioma):
+def transcrever(fonte, audio, tecnico, modelo, idioma, cpu=False):
     wav = tecnico / "voz-16k.wav"
     ff("-i", fonte, "-map", f"0:{audio}", "-af", "aresample=async=1:first_pts=0",
        "-ar", 16000, "-ac", 1, "-c:a", "pcm_s16le", wav)
     prefixo = tecnico / "whisper"
-    executar(["whisper-cli", "-ng", "-m", modelo, "-l", idioma, "-f", wav,
-              "-ml", 1, "-sow", "-ojf", "-of", prefixo])
+    opcoes = ["-m", modelo, "-l", idioma, "-f", wav, "-ml", 1, "-sow", "-ojf", "-of", prefixo]
+    try:
+        executar(["whisper-cli", *(["-ng"] if cpu else []), *opcoes])
+    except ValueError:
+        if cpu:
+            raise
+        print("Falha ao transcrever. Tentando novamente em CPU.", file=sys.stderr)
+        executar(["whisper-cli", "-ng", *opcoes])
     palavras = []
     for trecho in ler(prefixo.with_suffix(".json"))["transcription"]:
         if texto := trecho["text"].strip():
@@ -78,6 +89,11 @@ def audio_editado(meta, trechos, itens, saida, graph):
     # fades de até 4 ms que não deslocam a linha do tempo.
     saidas = "".join(f"[src{i}]" for i in range(len(trechos)))
     tratamentos = ""
+    if meta.get("reduzir_eco") is True:
+        # Expansão suave antes das emendas, para reduzir a cauda entre frases
+        # sem interromper a voz nem deslocar o áudio da captura de tela.
+        tratamentos = (",highpass=f=70,equalizer=f=320:t=q:w=1:g=-1.5,"
+                       "agate=threshold=0.009:ratio=1.8:range=0.32:attack=3:release=70:knee=4")
     for it in itens:
         if it["decisao"] == "atenuar":
             a, b = segundos(it["inicio_ms"]), segundos(it["fim_ms"])
@@ -98,10 +114,26 @@ def audio_editado(meta, trechos, itens, saida, graph):
     ff("-i", meta["fonte"], "-/filter_complex", graph, "-map", "[a]", "-c:a", "flac", saida)
 
 
-def medir(path, audio, alvo=-14, pico=-1.3):
+def _saida_pcm(audio):
+    # O framehash inclui os tempos, a taxa, o layout de canais e os hashes
+    # das amostras decodificadas. Nenhum PCM é gravado em disco.
+    return ["-map", f"0:{audio}", "-c:a", "pcm_f32le", "-f", "framehash", "-hash", "sha256", "-"]
+
+
+def assinatura_pcm(path):
+    dados = ff("-i", path, *_saida_pcm("a:0")).stdout
+    return hashlib.sha256(dados.encode()).hexdigest()
+
+
+def medir(path, audio, alvo=-14, pico=-1.3, *, com_prova=False):
     filtro = f"loudnorm=I={alvo}:LRA=11:TP={pico}:print_format=json"
-    log = ff("-i", path, "-map", f"0:{audio}", "-af", filtro, "-f", "null", "-").stderr
-    return json.loads(log[log.rindex("{"):log.rindex("}")+1])
+    saidas = _saida_pcm(audio) if com_prova else []
+    resultado = ff("-i", path, "-map", f"0:{audio}", "-af", filtro, "-f", "null", "-", *saidas)
+    log = resultado.stderr
+    medida = json.loads(log[log.rindex("{"):log.rindex("}")+1])
+    if com_prova:
+        medida["sha256_pcm"] = hashlib.sha256(resultado.stdout.encode()).hexdigest()
+    return medida
 
 
 def normalizacao(medida, alvo, pico):
@@ -113,29 +145,52 @@ def normalizacao(medida, alvo, pico):
     return f"loudnorm=I={alvo}:LRA=11:TP={pico}:linear=true:{parametros}"
 
 
-def video_editado(meta, cortes, saida, graph):
+def codificar(saida, encoder, *args, crf=18, preset="fast", apos_saida=()):
+    """Publica somente uma tentativa completa. O FFmpeg pode listar VT sem acesso à GPU."""
+    if encoder not in ENCODERS or saida.exists():
+        raise ValueError(f"Encoder inválido ou destino já existente: {encoder}, {saida}")
+    if encoder == "videotoolbox" or (encoder == "auto" and sys.platform == "darwin"):
+        with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
+            parcial = Path(tmp)/saida.name
+            try:
+                resultado = ff(*args, "-c:v", "h264_videotoolbox", "-q:v", 80 if crf == 18 else 84,
+                               "-pix_fmt", "yuv420p", parcial, *apos_saida)
+            except ValueError as exc:
+                if encoder != "auto" or "videotoolbox" not in str(exc).lower():
+                    raise
+                print("VideoToolbox indisponível. Usando libx264.", file=sys.stderr)
+            else:
+                parcial.rename(saida)
+                return resultado
+    return ff(*args, "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+              saida, *apos_saida)
+
+
+def video_editado(meta, cortes, saida, graph, encoder="auto"):
     filtro = "null"
     if cortes:
         retirar = "+".join(f"gte(t,{segundos(a)})*lt(t,{segundos(b)})" for a,b in cortes)
         deslocar = "+".join(f"gte(T,{segundos(b)})*{segundos(b-a)}" for a,b in cortes)
         filtro = f"select='not({retirar})',setpts='PTS-({deslocar})/TB'"
     graph.write_text(f"[0:{meta['video']}]{filtro}[v]")
-    ff("-i", meta["fonte"], "-/filter_complex", graph, "-map", "[v]", "-fps_mode", "vfr",
-       "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p", saida)
+    codificar(saida, encoder, "-i", meta["fonte"], "-/filter_complex", graph, "-map", "[v]",
+              "-fps_mode", "vfr")
 
 
 def normalizar_e_montar(video, audio, saida):
     alvo, pico = -14., -1.3
     for tentativa in range(2):
         medida = medir(audio, 0, alvo, pico)
-        destino = saida.with_name(f"mix-{tentativa}.mp4")
+        destino = saida.with_name(f"mix-{tentativa}{saida.suffix}")
         # loudnorm pode deslocar o último bloco parcial. O áudio editado é
         # contínuo, então derive os timestamps das amostras na taxa de saída.
         filtro = normalizacao(medida, alvo, pico) + ",aresample=48000,asetpts=N/SR/TB"
-        ff("-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+        entradas = (["-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]
+                    if video else ["-i", audio, "-map", "0:a:0"])
+        ff(*entradas,
            "-af", filtro, "-ar", 48000, "-c:a", "aac",
            "-b:a", "256k", "-movflags", "+faststart", destino)
-        final = medir(destino, 1)
+        final = medir(destino, 1 if video else 0)
         lufs, tp = float(final["input_i"]), float(final["input_tp"])
         if tentativa or not math.isfinite(lufs) or (abs(lufs+14) <= .5 and tp <= -1):
             destino.rename(saida)

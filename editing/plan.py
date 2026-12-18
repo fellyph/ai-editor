@@ -1,4 +1,6 @@
 """Decisões editoriais e conversão entre a linha do tempo original e a montada."""
+import hashlib
+import json
 import re
 import textwrap
 
@@ -57,6 +59,8 @@ def intervalo(registro, duracao, vazio=False):
 
 def validar(meta, palavras, itens, aprovar=False):
     duracao = meta["duracao_ms"]
+    if not isinstance(meta.get("reduzir_eco", False), bool):
+        raise ValueError("reduzir_eco deve ser um booleano.")
     anterior = 0
     for p in palavras:
         a, b = intervalo(p, duracao)
@@ -108,6 +112,8 @@ def relatorio(meta, itens, cortes, revisao):
               f"**{tempo(duracao-removido)}** · redução **{100*removido/duracao:.2f}%**.",
               "", "| Início | Fim | Candidato | Remoção selecionada | Decisão | Motivo | Confiança | Continuidade | Justificativa |",
               "|---|---|---:|---:|---|---|---|---|---|"]
+    if meta.get("reduzir_eco") is True:
+        linhas[6:6] = ["Áudio da fonte com redução leve da reverberação entre frases.", ""]
     for x in itens:
         a,b = x["inicio_ms"], x["fim_ms"]
         decisao = x["decisao"]
@@ -155,3 +161,12 @@ def exportar_legendas(pasta, cues):
         vtt.append(f"{tempo(a)} --> {tempo(b)}\n{texto}\n")
     (pasta / "legendas.srt").write_text("\n".join(srt), encoding="utf-8")
     (pasta / "legendas.vtt").write_text("\n".join(vtt), encoding="utf-8")
+
+
+def revisao(dados):
+    return hashlib.sha256(json.dumps(dados, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def revisao_projeto(meta, palavras, itens, comp=None):
+    dados = (meta, palavras, itens, comp) if comp is not None else (meta, palavras, itens)
+    return revisao(dados)

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisão · Editor</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#343940;--mint:#a4f3cd}
+body{margin:auto;max-width:1800px;padding:24px;background:#111417;color:#f5f5f2;font:15px/1.5 system-ui}
+header,form,nav,.row{display:flex;align-items:center;gap:12px}
+header{margin-bottom:20px;justify-content:space-between}
+h1{font-size:21px;margin:0;letter-spacing:-.03em}
+header span,small{color:#b4bdc8}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(330px,1fr);gap:22px}
+video{display:block;width:100%;max-height:68vh;background:black;border-radius:8px}
+time,#clock{font:14px ui-monospace,monospace;color:var(--mint);white-space:nowrap}
+button,input,select{font:inherit;border:1px solid var(--line);border-radius:7px;background:#21262c;padding:9px 12px;color:inherit}
+input{width:100%;min-width:0}button{cursor:pointer;white-space:nowrap}
+button:hover,button.active{background:#273c35;color:var(--mint)}
+.primary{background:var(--mint);color:#11291e;font-weight:650}
+nav{border-bottom:1px solid var(--line);gap:0;overflow:auto}
+nav button,.jump{border:0;background:transparent;text-align:left;white-space:normal}
+nav button{border-radius:0;color:#b4bdc8;border-bottom:2px solid transparent}
+nav .active{border-color:var(--mint)}
+.jump{display:flex;align-items:baseline;gap:12px;width:100%;overflow-wrap:anywhere}
+.panel{position:relative;max-height:64vh;overflow:auto;margin-top:8px;scrollbar-color:#44505c transparent}
+#cuts article{padding:10px 0;border-bottom:1px solid var(--line)}
+#cuts small{display:block;margin:4px 12px 10px}
+#cuts input{margin-top:8px}
+#marks{position:relative;height:28px;margin:0 6px}
+#marks:before{content:"";position:absolute;inset:13px 0;background:var(--line)}
+#marks button{position:absolute;top:7px;height:13px;width:5px;padding:0;border:0;background:#ffbc83}
+#marks button.fx{top:3px;height:21px;background:var(--mint)}
+form{margin-top:8px}
+#status{color:var(--mint);min-height:1.5em}
+#changes{margin-top:12px;flex-wrap:wrap}
+[hidden]{display:none}
+@media(max-width:900px){main{grid-template-columns:1fr}body{padding:12px}form{flex-wrap:wrap}.panel{max-height:42vh}}
+</style>
+<header><h1>Revisão de vídeo</h1><span id="mode"></span></header>
+<main>
+<section>
+<video id="player" src="video" controls playsinline preload="metadata"></video>
+<div id="marks" aria-label="Cortes e efeitos"></div>
+<form><output id="clock">00:00.000</output><input id="note" required maxlength="2000" placeholder="O que precisa mudar neste ponto?" aria-label="Nota"><button class="primary">Deixar nota</button></form>
+<p id="status" role="status"></p>
+</section>
+<section>
+<nav><button data-tab="transcript" class="active">Transcrição</button><button data-tab="cuts">Decisões</button><button data-tab="fx">Efeitos</button><button data-tab="notes">Notas</button></nav>
+<div class="panel" id="transcript"></div>
+<div class="panel" id="cuts" hidden></div>
+<div class="panel" id="fx" hidden></div>
+<div class="panel" id="notes" hidden></div>
+<div class="row" id="changes" hidden><button id="export">Exportar JSON</button><button id="save" class="primary">Salvar decisões</button><small>Salvar atualiza o plano de trabalho. Gere e aprove a nova revisão antes de montar.</small></div>
+</section>
+</main>
+<script src="review.js"></script>
+</html>

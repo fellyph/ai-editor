@@ -82,6 +82,13 @@ class TestVersions(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventario(self.tmp / "nao_existe")
 
+    def test_conta_camada_4k_e_cache_sem_duplicar_hardlinks(self):
+        hf = self.tmp / "rev" / "hyperframes"
+        _escrever_bytes(hf / "graphics-4k.mov", 42)
+        _escrever_bytes(hf / "cache" / "beat.mov", 20)
+        os.link(hf / "graphics-4k.mov", hf / "cache" / "layer.mov")
+        self.assertEqual(inventario(self.tmp)[0]["bytes_total"], 62)
+
     def test_inventario_misto_preserva_revisoes_antigas(self):
         older = self.tmp / "montagens" / "old"
         newer = self.tmp / "assemblies" / "new"

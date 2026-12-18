@@ -38,6 +38,19 @@ This writes camera offsets, drift measurements, and correlation scores into `pro
 
 The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when analyzing a recording with a different noise floor. The detector splits the preserved breath across both ends of the pause.
 
+For a moving presenter, a camera can also include `"face_track_x": [[10000, 2020], [12000, 2200]]`. The portrait follows the horizontal position in camera pixels, interpolated on the original screen clock in milliseconds. Use increasing timestamps and verify the framing after cuts.
+
+### Acceleration and local review
+
+Whisper uses its default accelerator (Metal on supported Macs) and retries on CPU after failure. Use `analisar --cpu` for a CPU-only run. Video encoding in `montar`, compact `efeitos` and UHD `finalizar` accepts `--encoder auto|videotoolbox|libx264`. The default `auto` tries hardware H.264 on macOS and falls back to libx264. Explicit hardware selection reports failures. Ordinary finalization copies the video stream. Use `libx264` when file size matters. See [measurements and limitations](BENCHMARKS.md).
+
+```sh
+python3 editor.py revisar projects/tutorial/work
+python3 editor.py revisar projects/tutorial/work/assemblies/REVISION_CODE
+```
+
+The player binds to a private loopback URL until Ctrl+C. Use `--sem-navegador` to print the URL without opening it. A work folder plays the original timeline with word timestamps. For incompatible sources or multiple audio tracks the player prepares a local MP4 under `_technical/` using the selected narration. Treat this preview and its transcript as sensitive. An assembly or delivery folder plays its MP4 with reviewed cues and post-cut markers. Notes go to `review-notes.json` in the reviewed folder. The player can download proposed decisions as JSON or explicitly save validated changes to the working `decisoes.json`. Saving requires matching decisions and leaves the approved record intact. Generate and present a new plan for approval after changes.
+
 ## Reviewing the Edit Plan
 
 1. Open `projects/tutorial/work/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
@@ -65,6 +78,8 @@ Generate and present the updated plan. This command validates timestamps, detect
 python3 editor.py plano projects/tutorial/work
 ```
 
+For a screen recording with audible room tails, set `"reduzir_eco": true` in `work/_technical/fonte.json` before generating the plan. This optional setting applies a 70 Hz high-pass filter, a small low-mid cut and gentle downward expansion before loudness normalization. Compare quiet consonants and phrase endings at matched loudness. This reduces quiet reflections between phrases and cannot remove echoes that overlap speech. Omit the setting to retain the default processing.
+
 ## First Assembly
 
 Once the presented plan is explicitly approved, replace `REVISION_CODE` with the printed hash:
@@ -91,12 +106,44 @@ For an audio-only retry after a failed mix, keep the previous package in a separ
 
 ## Visual Effects and Animations with HyperFrames
 
+### Storyboard and incremental rendering
+
+After the first assembly is approved, put `overlays.json` in its directory. See the [catalog](.agents/skills/edit-channel-video/references/catalog.md) for all six built-ins. Themes are `default`, `terminal` and `studio`. Each item takes one timing field. `start` is in post-cut seconds, `source_ms` is in original milliseconds, and `anchor_text` locates a unique phrase in the revision-verified working transcript. The last two project through kept intervals. Resolve a missing, repeated or removed anchor before rendering. Reuse the original spec across revisions and keep durations in seconds.
+
+```json
+{
+  "width": 1920, "height": 1080, "theme": "terminal",
+  "overlays": [
+    {"type": "chapter-pill", "source_ms": 32000, "duration": 4,
+     "number": 1, "total": 2, "title": "Configuração"},
+    {"type": "url-pill", "anchor_text": "documentação oficial", "duration": 5,
+     "url": "example.org/docs", "sfx": "tap.wav", "sfx_db": -20}
+  ]
+}
+```
+
+```sh
+montagem=projects/tutorial/work/assemblies/REVISION_CODE
+python3 editor.py storyboard "$montagem"
+python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental
+python3 editor.py finalizar "$montagem" "$visual"
+python3 editor.py qualidade "$montagem" "$final" --frames
+```
+
+Inspect `storyboard.html` before rendering. Set `visual` to the printed MP4 and `final` to the delivered MP4. Pass `--overlays PATH` for a different spec. The CLI runs HyperFrames 0.9.107 via npx, or the executable specified by `HYPERFRAMES_BIN`. Keep compact beats ordered, within bounds and non-overlapping. Every MOV is checked for alpha, dimensions, fps and frame count, then reused by content hash. Moving a beat reuses its animation. A title change rerenders that clip and stream-copies the compact layer before recompositing. Reruns preserve existing hand-edited HTML. For a transparent layer alone add `--somente-camada`, or use `--uhd` for the 4K MOV consumed by `finalizar --camada-4k`. Use the editable scaffold below for custom JavaScript scenes and burned subtitles.
+
+Preview the [12 original sound cues](assets/sfx/index.html) locally. Optional `sfx` values are WAV filenames in `assets/sfx/`. `sfx_db` defaults to −18 and accepts −60 through 0. Each cue starts at its beat. Finalization mixes into mono or stereo narration, normalizes the mix and reports measured AAC loudness and peak. With no cues the original AAC is copied. To revise audio alone, pass `finalizar --overlays PATH` with the existing visual MP4. Preserve all visual settings and timing. For generated effects the associated snapshot is used by default.
+
+`qualidade --frames` creates a hashed directory under `qc-frames/` with PNGs and a timestamped `frames.json`. Ask an independent read-only reviewer to inspect the frames before delivery. Listen to splices and check motion, privacy and subtitles during playback too. See the [review checklist](.agents/skills/edit-channel-video/SKILL.md#quality-control).
+
+### Editable scaffold and custom renders
+
 After watching and approving the first assembly, scaffold the HyperFrames composition:
 
 ```sh
 montagem=projects/tutorial/work/assemblies/REVISION_CODE
 python3 editor.py efeitos "$montagem" --aprovar-montagem
-cd "$montagem/hyperframes"
+cd "$montagem/hyperframes"  # On a repeat run, use the printed preview directory.
 npx hyperframes@0.9.107 lint
 npx hyperframes@0.9.107 preview
 ```
@@ -107,11 +154,31 @@ The composition hardlinks the assembly (avoiding duplicate video copies), reads 
 npx hyperframes@0.9.107 render --fps 30 --output version-with-effects.mp4
 ```
 
+For long recordings you can render just the graphics as a transparent MOV. Prepare a graphics-only composition with the non-overlapping overlays placed consecutively in JSON order, without the gaps between them. Match the montage resolution and frame rate. Each clip must occupy exactly `round(duration * fps)` frames. Use the original montage timestamps in `overlays.json`. From the repository root, run `python3 editor.py efeitos "$montagem" --aprovar-montagem --camada graphics.mov` and use the printed MP4 path for finalization. In this mode an optional `"zoom": [1.35, 960, 400]` on a clip smoothly enlarges the underlying footage around that output pixel. Place graphics in their final screen coordinates and keep zoom ranges within full-screen interface shots.
+
 Back at the repository root, finalize the visual delivery. This step muxes the rendered video with the approved AAC audio track, exports `.srt`/`.vtt` sidecars, and embeds selectable `mov_text` soft subtitles (`--idioma-legenda por` by default; pass `--idioma-legenda eng` for English):
 
 ```sh
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
+
+For a 3840 × 2160 delivery from a Full HD assembly with its original cameras, render the graphics-only sequence above with `--resolution landscape-4k --format mov`. Keep the original Full HD coordinates in `overlays.json`. Run `python3 editor.py finalizar "$montagem" graphics-4k.mov --camada-4k` to recompose the original camera footage and signature over the upscaled, privacy-protected screen. This preserves the approved narration by default and adds selectable subtitles in a separate delivery. The recording of the screen retains its source detail.
+
+The 4K export skips unused camera footage across long gaps, omits screen scaling behind full-screen camera shots and runs black-frame detection on the encoded H.264 stream during export. For custom canvas or WebGL scenes, use double-resolution canvas backing buffers with the original CSS layout. Keep the approved native transparent MOV and its matching JSON together.
+
+### Revising a 4K export
+
+Run the same `finalizar --camada-4k` command again after a subtitle line-break, language or sound-cue change. Keep the same encoder selection. The editor hashes the camera files, opening signature, assembly and graphics layer, and checks the visual specification, composition and kept intervals. A matching verified 4K delivery supplies the video stream. The new package gets the revised text and audio, a packet-by-packet comparison of H.264 payloads and timestamps, and fresh audio and sync checks. The existing black-frame results apply to the verified identical video. An unchanged request returns the checked package. Changes to the image trigger a new encode. Existing deliveries remain intact.
+
+For a complete independent measurement, use `qualidade "$montagem" "$final" --frames`. It reads the final MP4 and generates inspection frames. The optional frame audit runs separately from the automatic export checks. See [full-length Antigravity timings](BENCHMARKS.md#full-length-antigravity-4k-export).
+
+To check a performance change against a previous 4K encode, run the following command with both MP4s on the same timeline.
+
+```sh
+python3 editor.py qualidade "$montagem" "$final" --comparar-video "$baseline"
+```
+
+This strict video comparison checks format, color metadata, presentation times and every decoded pixel. It reports the first differing frame, starting at zero. Use it when the two exports should produce exactly the same images. Intentional visual edits or a switch to a different encoder will usually fail this check. Audio and captions are outside this comparison. The usual audio and sync measurements still run on the new MP4.
 
 The final video, subtitles, and QC report are written to a new folder under `deliveries/`. To measure any other MP4 (including an export with an intentional new mix), run:
 

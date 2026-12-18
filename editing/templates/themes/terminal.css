@@ -1,0 +1,11 @@
+:root {
+  --bg-card: #071915f5;
+  --bg-pill: #071915f5;
+  --bg-item: #13312c;
+  --accent-blue: #096551;
+  --accent-emerald: #76f6bf;
+  --accent-emerald-bright: #9fffd8;
+  --font-sans: var(--font-mono);
+}
+.card, .chapter-pill, .url-pill { border-radius: 7px; border-color: #76f6bf; }
+.card .title, .chapter-pill-title { color: #e5fff5; }
