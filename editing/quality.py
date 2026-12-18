@@ -1,11 +1,14 @@
 """Medições da exportação e roteiro de inspeção audiovisual."""
+from bisect import bisect_left
 import math
+from pathlib import Path
+import tempfile
 import re
 from fractions import Fraction
 
 from .framing import mapear_intervalo
-from .media import detectar_pausas, ff, medir, sondar
-from .plan import PERFIS, tempo
+from .media import assinatura, detectar_pausas, executar, ff, ler, medir, salvar, sondar
+from .plan import PERFIS, revisao, tempo
 
 
 def dimensoes(video):
@@ -14,7 +17,42 @@ def dimensoes(video):
     return (altura, largura) if abs(angulo) % 180 == 90 else (largura, altura)
 
 
-def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None):
+DETECTOR = "blackdetect=d=0:pix_th=0.1"
+
+
+def intervalos_pretos(log):
+    return re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)
+
+
+def comparar_video(video, referencia):
+    """Compara imagens decodificadas, sem exigir contêineres ou SEI idênticos."""
+    def dados(path):
+        v = next(s for s in sondar(path)["streams"] if s["codec_type"] == "video")
+        campos = ("width", "height", "pix_fmt", "color_space", "color_range", "color_primaries",
+                  "color_transfer", "sample_aspect_ratio", "avg_frame_rate", "nb_frames", "time_base")
+        tempos = executar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                           "-show_entries", "packet=pts,duration", "-of", "csv=p=0", path]).stdout
+        return {k: v.get(k) for k in campos}, sorted(tempos.splitlines())
+
+    meta, tempos = dados(video)
+    if (meta, tempos) != dados(referencia):
+        raise ValueError("Formato, cor, quantidade de quadros ou tempos diferentes da referência.")
+    # Compare por índice após validar os PTS. O detector ainda recebe o relógio real.
+    grafo = (f"[0:v:0]{DETECTOR},setpts=N[a];[1:v:0]setpts=N[b];"
+             "[a][b]psnr=stats_file=-:stats_version=2:shortest=1[out]")
+    resultado = ff("-xerror", "-noauto_conversion_filters", "-threads", 6, "-i", video,
+                   "-threads", 6, "-i", referencia, "-filter_complex", grafo, "-map", "[out]",
+                   "-fps_mode", "passthrough", "-f", "null", "-")
+    registros = [l for l in resultado.stdout.splitlines() if l.startswith("n:")]
+    if not registros or len(registros) != len(tempos) or str(len(registros)) != meta["nb_frames"]:
+        raise ValueError("A comparação não cobriu todos os quadros do MP4.")
+    for i, linha in enumerate(registros):
+        if "psnr_avg:inf" not in linha.split():
+            raise ValueError(f"Pixels diferentes no quadro {i} (contagem a partir de zero).")
+    return len(registros), intervalos_pretos(resultado.stderr)
+
+
+def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=None, medida=None):
     streams = sondar(arquivo)["streams"]
     v = next(s for s in streams if s["codec_type"] == "video")
     a = next(s for s in streams if s["codec_type"] == "audio")
@@ -23,7 +61,8 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None):
     taxa = Fraction(v["avg_frame_rate"])
     tolerancia = 1/float(taxa) + 1024/int(a["sample_rate"])
     deslocamento = abs(float(v.get("start_time", 0))-float(a.get("start_time", 0)))
-    medida = medir(arquivo, a["index"])
+    if medida is None:
+        medida = medir(arquivo, a["index"])
     loud, pico = float(medida["input_i"]), float(medida["input_tp"])
     largura, altura = dimensoes(v)
     problemas = []
@@ -42,9 +81,10 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None):
         problemas.append("A geometria da imagem difere da fonte.")
     if any(b > round(dv*1000+tolerancia*1000) for _,b,_ in cues):
         problemas.append("Há legendas além da duração medida.")
-    preto = ff("-i", arquivo, "-map", f"0:{v['index']}", "-vf", "blackdetect=d=0:pix_th=0.1",
-               "-an", "-f", "null", "-").stderr
-    escuros = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", preto)
+    if escuros is None:
+        preto = ff("-i", arquivo, "-map", f"0:{v['index']}", "-vf", DETECTOR,
+                   "-an", "-f", "null", "-").stderr
+        escuros = intervalos_pretos(preto)
     pausas = detectar_pausas(arquivo, a["index"], PERFIS[meta["perfil"]][0]/1000, meta["limiar_db"])
     descricao = []
     for inicio,fim in pausas:
@@ -90,3 +130,94 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None):
                "- [ ] Confirmar que dados sensíveis (e-mails pessoais, chaves, tokens, notificações) estão desfocados na imagem e ausentes do áudio e das legendas.",
                "- [ ] Resolver as ocorrências acima e registrar a decisão editorial."]
     return "\n".join(linhas)+"\n"
+
+
+def amostras(reg, tempos, spec=None):
+    """Índices em ordem de apresentação, inclusive para vídeo com taxa variável."""
+    pontos = {}
+
+    def marcar(n, motivo):
+        if 0 <= n < len(tempos):
+            pontos.setdefault(n, []).append(motivo)
+
+    def intervalo(a, b, motivo, animado=False):
+        inicio, fim = bisect_left(tempos, a), bisect_left(tempos, b)
+        marcar(inicio-1, motivo+" · antes")
+        marcar(inicio, motivo+" · entrada")
+        if fim > inicio:
+            marcar((inicio+fim)//2, motivo+" · meio")
+            marcar(fim-1, motivo+" · último")
+            if animado:
+                delta = min((b-a)/4, 250)
+                marcar(bisect_left(tempos, a+delta), motivo+" · animação de entrada")
+                marcar(bisect_left(tempos, b-delta), motivo+" · animação de saída")
+        marcar(fim, motivo+" · saída")
+
+    marcar(0, "Início")
+    marcar(len(tempos)-1, "Fim")
+    comp = reg.get("composicao") or {}
+    sig = comp.get("signature") or {}
+    if sig.get("enabled"):
+        intervalo(0, sig["duration_s"]*1000, "Assinatura", True)
+    for tipo, nome in (("blurs", "Desfoque"), ("segments", "Câmera")):
+        for i, x in enumerate(comp.get(tipo, []), 1):
+            for a, b in mapear_intervalo(x["start_ms"], x["end_ms"], reg["mantidos"]):
+                intervalo(a, b, f"{nome} {i}")
+    # A câmera de tela cheia pode ocultar a entrada ou saída de uma máscara.
+    for i, mask in enumerate(comp.get("blurs", []), 1):
+        for seg in comp.get("segments", []):
+            if seg["layout"] == "fullscreen_cam":
+                continue
+            inicio = max(mask["start_ms"], seg["start_ms"])
+            fim = min(mask["end_ms"], seg["end_ms"])
+            for a, b in mapear_intervalo(inicio, fim, reg["mantidos"]):
+                marcar(bisect_left(tempos, a), f"Desfoque {i} · primeira tela visível")
+                marcar(bisect_left(tempos, b)-1, f"Desfoque {i} · última tela visível")
+    for i, x in enumerate((spec or {}).get("overlays", []), 1):
+        intervalo(x["start"]*1000, (x["start"]+x["duration"])*1000, f"Efeito {i}", True)
+    return [{"frame": n, "ms": round(tempos[n], 3), "motivos": pontos[n]} for n in sorted(pontos)]
+
+
+def extrair_quadros(pasta, video, reg, spec=None):
+    """Extrai em uma única decodificação, sem arredondar os cortes para o keyframe."""
+    pts = executar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "packet=pts_time", "-of", "csv=p=0", video]).stdout
+    tempos = sorted(float(t.split(",")[0])*1000 for t in pts.splitlines() if t.strip())
+    frames = amostras(reg, tempos, spec)
+    if not frames:
+        raise ValueError("Não há quadros para inspecionar.")
+    sha = assinatura(video)
+    root = pasta/"qc-frames"
+    root.mkdir(exist_ok=True)
+    destino = root/revisao([sha, reg["revisao"], frames, DETECTOR])
+    for i, frame in enumerate(frames, 1):
+        frame["png"] = f"{i:04}.png"
+    if destino.exists():
+        indice = ler(destino/"frames.json")
+        if (indice["sha256_video"] == sha and indice["frames"] == frames and
+                all(assinatura(destino/f["png"]) == indice["sha256_png"].get(f["png"]) for f in frames)):
+            return destino, indice["pretos"]
+        raise ValueError(f"Quadros de revisão alterados em {destino}.")
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        pacote = Path(tmp)/"frames"
+        pacote.mkdir()
+        # A soma linear de muitos eq() excede a profundidade máxima do AVExpr.
+        def selecionar(grupo):
+            if len(grupo) < 8:
+                return "+".join(f"eq(n,{p['frame']})" for p in grupo)
+            meio = len(grupo)//2
+            return (f"if(lt(n,{grupo[meio]['frame']}),"
+                    f"{selecionar(grupo[:meio])},{selecionar(grupo[meio:])})")
+        expr = selecionar(frames)
+        script = Path(tmp)/"select.ffscript"
+        script.write_text(f"[0:v:0]{DETECTOR},select='{expr}'[v]")
+        log = ff("-i", video, "-/filter_complex", script, "-map", "[v]", "-fps_mode", "passthrough",
+                 "-compression_level", 2, pacote/"%04d.png").stderr
+        if len(list(pacote.glob("*.png"))) != len(frames):
+            raise ValueError("Extração incompleta. Confira os timestamps do vídeo.")
+        pretos = intervalos_pretos(log)
+        hashes = {f["png"]: assinatura(pacote/f["png"]) for f in frames}
+        salvar(pacote/"frames.json", dict(sha256_video=sha, revisao=reg["revisao"], frames=frames,
+                                          sha256_png=hashes, pretos=pretos))
+        pacote.rename(destino)
+    return destino, pretos

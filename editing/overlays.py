@@ -430,8 +430,14 @@ def renderizar_clips_overlay(spec: dict[str, Any], track_index: int = 3) -> str:
     return "\n".join(clips)
 
 
-def carregar_tema_css() -> str:
-    return TEMA_CSS_PATH.read_text(encoding="utf-8")
+def carregar_tema_css(theme="default") -> str:
+    css = TEMA_CSS_PATH.read_text(encoding="utf-8")
+    if theme == "default":
+        return css
+    temas = {p.stem: p for p in (TEMA_CSS_PATH.parent/"themes").glob("*.css")}
+    if not isinstance(theme, str) or theme not in temas:
+        raise ValueError(f"Tema desconhecido. Escolha default, {', '.join(sorted(temas))}.")
+    return css + "\n" + temas[theme].read_text(encoding="utf-8")
 
 
 def _renderizar_legendas(legendas_cues: list[Any]) -> str:
@@ -457,22 +463,30 @@ def gerar_composicao_html(
     largura: int,
     altura: int,
     duracao: float,
-    video_src: str = "montagem.mp4",
+    video_src: str | None = "montagem.mp4",
     legendas_cues: list[Any] | None = None,
     overlays_spec: dict[str, Any] | None = None,
+    fundos: list[str] | None = None,
 ) -> str:
     w = _validar_int_positivo(largura, "largura")
     h = _validar_int_positivo(altura, "altura")
     dur = _validar_numero(duracao, "duracao", positivo=True)
-    src = html.escape(_validar_texto(video_src, "video_src"), quote=True)
-    tema_css = carregar_tema_css()
-
-    partes_tracks = [
-        f'    <video id="imagem" class="clip" src="{src}" data-start="0" data-duration="{dur:.3f}" '
-        f'data-track-index="0" muted playsinline></video>',
-        f'    <audio id="voz" class="clip" src="{src}" data-start="0" data-duration="{dur:.3f}" '
-        f'data-track-index="1"></audio>',
-    ]
+    # O HyperFrames arredonda o total para cima. 32/30 s escrito como 1.067
+    # cria um quadro extra. Conserve a fração abaixo do limite do próximo quadro.
+    tempo_raiz = (f"{math.floor(dur * 1_000_000)/1_000_000:.6f}"
+                  if video_src is None else f"{dur:.3f}")
+    tema_css = carregar_tema_css((overlays_spec or {}).get("theme", "default"))
+    partes_tracks = list(fundos or [])
+    if video_src is None:
+        tema_css += "\nhtml, body, main { background: transparent; }"
+    else:
+        src = html.escape(_validar_texto(video_src, "video_src"), quote=True)
+        partes_tracks = [
+            f'    <video id="imagem" class="clip" src="{src}" data-start="0" data-duration="{dur:.3f}" '
+            f'data-track-index="0" muted playsinline></video>',
+            f'    <audio id="voz" class="clip" src="{src}" data-start="0" data-duration="{dur:.3f}" '
+            f'data-track-index="1"></audio>',
+        ]
 
     if legendas_cues:
         legendas_html = _renderizar_legendas(legendas_cues)
@@ -503,7 +517,7 @@ main {{
   </style>
 </head>
 <body>
-  <main id="montagem" data-composition-id="montagem" data-no-timeline data-start="0" data-duration="{dur:.3f}"
+  <main id="montagem" data-composition-id="montagem" data-no-timeline data-start="0" data-duration="{tempo_raiz}"
         data-width="{w}" data-height="{h}">
 {corpo_tracks}
   </main>

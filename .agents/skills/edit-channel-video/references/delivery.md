@@ -4,7 +4,7 @@ Start from the visually reviewed, user-approved `$montage/montagem.mp4` and its 
 
 ## Plan overlays
 
-Write `$montage/overlays.json`. Use the actual montage dimensions, **seconds after cuts** for `start` and `duration`, and output pixels for rings. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
+Write `$montage/overlays.json`. Use montage dimensions and output pixels for rings. Give each beat a duration in seconds and exactly one of `start` (seconds after cuts), `source_ms` (original milliseconds) or `anchor_text` (unique phrase in the approved transcript). Recheck placement after cuts. See the [HyperFrames catalog](catalog.md) for styling, sound and timing. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
 
 ```json
 {
@@ -36,11 +36,19 @@ Choose from the [supported types](../../../../editing/overlays.py).
 
 ## Render and finalize
 
+After montage approval, use the built-in graphics workflow for ordinary interventions. Inspect `storyboard.html` at full size before rendering. For custom 3D scenes use the editable scaffold below and review the actual scene.
+
 ```sh
-python3 editor.py efeitos "$montage" --aprovar-montagem
+python3 editor.py storyboard "$montage"
+python3 editor.py efeitos "$montage" --aprovar-montagem --incremental
+python3 editor.py finalizar "$montage" "$visual"
 ```
 
-Add `--burn-subtitles` only on explicit request. `efeitos` scaffolds once. For a revision, preserve prior work. If `hyperframes/` already exists, changing the JSON alone will not refresh its HTML. Generate a fresh scaffold in a temporary directory under `work/` with a copy of `registro.json`, a hardlink to the unchanged `montagem.mp4` and the revised `overlays.json`. Keep the revised spec associated with the delivery. Finalize against the original approved montage directory.
+Set `visual` to the printed MP4. Re-run after edits to reuse unchanged transparent clips. For UHD use `--incremental --uhd` and pass the printed MOV to `finalizar` with `--camada-4k`. Keep the full-HD coordinates for that workflow. Prefer `--encoder libx264` when output size matters. `auto` tries VideoToolbox on macOS and falls back to software.
+
+For custom HTML, run `python3 editor.py efeitos "$montage" --aprovar-montagem`. Use the printed scaffold directory. Repeated scaffolds preserve hand-edited files. Add `--burn-subtitles` only on explicit request.
+
+Keep the native 4K layer and its matching spec for subsequent subtitle or audio revisions. With the same encoder, `finalizar --camada-4k` can verify and copy the existing 4K video. It checks the decoded AAC samples and their timing against the measured track before publication. For an optimization that should preserve every pixel, verify the result with `python3 editor.py qualidade "$montage" "$final" --comparar-video "$baseline"` using the previous UHD MP4. This video comparison is separate from editorial and privacy review.
 
 From the repository root, set `hf` to the scaffold's `hyperframes/` folder, `fps` to the measured montage rate and `render` to a fresh filename such as `version-with-effects-02.mp4`. Lint and inspect the preview before rendering. Stop the preview when done.
 
@@ -62,6 +70,6 @@ python3 editor.py efeitos "$montage" --aprovar-montagem --overlays "$spec" --cam
 python3 editor.py finalizar "$montage" "$visual"
 ```
 
-Check the rendered video matches the approved timing to within one frame. For a requested final without effects, pass `"$montage/montagem.mp4"` as the second argument to `finalizar`. The CLI copies approved AAC audio, generates SRT/VTT sidecars and embeds selectable `mov_text` when cues exist. Subtitle language defaults to `por`. Pass `--idioma-legenda eng` for English. Check for duplicate captions during playback when burning subtitles.
+Check the rendered video matches the approved timing to within one frame. For a requested final without effects, pass `"$montage/montagem.mp4"` as the second argument to `finalizar`. The CLI copies approved AAC audio unless explicit WAV cues request a new mix, generates SRT/VTT sidecars and embeds selectable `mov_text` when cues exist. Subtitle language defaults to `por`. Pass `--idioma-legenda eng` for English. Check for duplicate captions during playback when burning subtitles.
 
 Use the printed `$montage/deliveries/<hash>/` destination. Complete [quality control](../SKILL.md#quality-control), recheck disk usage and deliver links to `final.mp4`, both sidecars and `qualidade.md`. Report any remaining limitations.

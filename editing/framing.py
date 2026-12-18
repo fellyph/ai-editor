@@ -1,7 +1,7 @@
 """Validação de composição, enquadramento facial, desfoque localizado e montagem composta."""
 from pathlib import Path
 
-from .media import ff, segundos, sondar
+from .media import codificar, segundos, sondar
 
 LAYOUTS_VALIDOS = ("fullscreen_cam", "screen_pip", "fullscreen_screen")
 CANTOS_PIP_VALIDOS = ("bottom_right", "top_right")
@@ -405,18 +405,12 @@ def montar_video_composto(
     saida: Path,
     graph: Path,
     raiz: Path,
+    encoder="auto",
 ) -> None:
     """Constrói e executa o filtergraph FFmpeg composto (recorte, blurs, câmeras e assinatura)."""
     entradas, filtros, fps = grafo_composicao(meta, comp, mantidos, raiz)
     graph.write_text(";\n".join(filtros) + "\n", encoding="utf-8")
-    ff(
-        *entradas,
-        "-/filter_complex", graph,
-        "-map", "[v]",
-        "-r", fps,
-        "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p",
-        saida,
-    )
+    codificar(saida, encoder, *entradas, "-/filter_complex", graph, "-map", "[v]", "-r", fps)
 
 
 def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=MARGEM_PIP):
@@ -453,22 +447,35 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
             else:
                 unidas.append(fatia)
         fatias = unidas
-    cam_indices: dict[str, int] = {}
+    fontes_cam = {}
     cam_dims: dict[str, tuple[int, int]] = {}
-    cam_busca: dict[str, int] = {}
+    fim_cam = {}
+    saltos = 0
     for fatia in fatias:
         cid = fatia["camera"]
-        if cid and cid not in cam_indices:
+        if not cid:
+            continue
+        # Cada nova entrada mantém um decodificador e seus buffers. Limite o
+        # número e reserve buscas adicionais para lacunas longas na entrega UHD.
+        saltar = (fundo_aprovado is not None and cid in fim_cam and saltos < 4
+                  and fatia["src_start"] - fim_cam[cid] >= 15000)
+        if cid not in fontes_cam or saltar:
             cpath = _resolver_caminho(cams_por_id[cid]["path"], raiz)
             if not cpath.is_file():
                 raise ValueError(f"Arquivo da câmera '{cid}' não encontrado: {cpath}")
-            cam_indices[cid] = len(cam_indices) + 1
             # As fatias estão em ordem. Evite decodificar minutos de câmera
             # 4K antes do primeiro uso de cada enquadramento.
             busca = max(0, fatia["src_start"] - cams_por_id[cid]["offset_ms"] - 1000)
-            cam_busca[cid] = busca
+            if saltar:
+                # Desloque em segundos inteiros para preservar a fase dos PTS.
+                anterior = fontes_cam[cid][1]
+                busca = anterior + (busca-anterior)//1000*1000
+                saltos += 1
+            fontes_cam[cid] = (entradas.count("-i"), busca)
             entradas.extend(["-ss", segundos(busca), "-i", cpath])
-        if cid and fatia["layout"] == "screen_pip" and cid not in cam_dims:
+        fim_cam[cid] = fatia["src_end"]
+        fatia["entrada"] = fontes_cam[cid]
+        if fatia["layout"] == "screen_pip" and cid not in cam_dims:
             cam_dims[cid] = _dimensoes_video(_resolver_caminho(cams_por_id[cid]["path"], raiz))
 
     sig = norm["signature"]
@@ -477,14 +484,19 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         sig_path = _resolver_caminho(sig["path"], raiz)
         if not sig_path.is_file():
             raise ValueError(f"Arquivo de assinatura não encontrado: {sig_path}")
-        sig_idx = len(cam_indices) + 1
+        sig_idx = entradas.count("-i")
         entradas.extend(["-i", sig_path])
 
     filtros: list[str] = []
     precisa_tela = (not fatias) or any(f["layout"] != "fullscreen_cam" for f in fatias)
 
     if precisa_tela and fundo_aprovado is not None:
-        filtros.append(f"[0:v:0]settb=1/{fps},setpts=N,"
+        # Descarte apenas o fundo inteiramente substituído por câmera. Mantenha
+        # os PTS originais para os recortes posteriores, inclusive após lacunas.
+        ocultos = [f"between(n,{quadro(f['m_start'])},{quadro(f['m_end'])-1})"
+                   for f in fatias if f["layout"] == "fullscreen_cam"]
+        selecionar = f"select='not({'+'.join(ocultos)})'," if 0 < len(ocultos) <= 64 else ""
+        filtros.append(f"[0:v:0]settb=1/{fps},setpts=N,{selecionar}"
                        f"scale={out_w}:{out_h}:flags=lanczos,setsar=1[v_screen]")
     elif precisa_tela:
         cadeia_tela: list[str] = []
@@ -539,15 +551,16 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         seg_pads: list[str] = []
         for i, f in enumerate(fatias):
             layout = f["layout"]
-            recorte_tela = (f"trim=start_frame={quadro(f['m_start'])}:"
-                            f"end_frame={quadro(f['m_end'])},setpts=PTS-STARTPTS")
+            unidade = "pts" if fundo_aprovado is not None else "frame"
+            recorte_tela = (f"trim=start_{unidade}={quadro(f['m_start'])}:"
+                            f"end_{unidade}={quadro(f['m_end'])},setpts=PTS-STARTPTS")
             if layout == "fullscreen_screen":
                 pad_t = mapa_tela[i]
                 filtros.append(f"[{pad_t}]{recorte_tela}[seg_{i}]")
             else:
                 cam = cams_por_id[f["camera"]]
-                cidx = cam_indices[f["camera"]]
-                origem = cam["offset_ms"] + cam_busca[f["camera"]]
+                cidx, busca = f["entrada"]
+                origem = cam["offset_ms"] + busca
                 cam_a = max(0, f["src_start"] - origem)
                 cam_b = max(cam_a + 1, f["src_end"] - origem)
                 ajuste = ajustar_quadros(f["m_start"], f["m_end"])

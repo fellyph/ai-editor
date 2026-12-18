@@ -25,6 +25,8 @@ python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Edu
 
 `analisar` creates a **new** directory. Resume an existing analysis in place. Choose `Educational`, `Dynamic` or `Reels` for the requested pacing. For multiple audio tracks specify `--audio N` using the zero-based **audio** index. Language defaults to `pt`, with `--idioma en` or `--idioma auto` available. Use the original screen narration throughout, including camera shots. Reserve the 16 kHz WAV for transcription. The camera audio is for sync only.
 
+Run `python3 editor.py revisar "$work"` for local playback, synchronized words, timestamped notes and cut toggles. Reopen with `"$montage"` or a delivery directory for post-cut timing. A save changes only working decisions. Re-run the checks and approval flow after every change. Notes stay local and must omit private values. Whisper uses GPU acceleration when available and retries on CPU. Use `--cpu` to force CPU transcription.
+
 Before proposing cuts, listen across both boundaries of each candidate and watch the corresponding screen interval. Compare speech, transcript and visible actions. If the media cannot be checked, identify the unverified intervals and leave decisions open.
 
 ### Presenter, voice and pacing
@@ -77,10 +79,18 @@ Use local 3D animation when requested or when depth and movement help explain a 
 
 ## Quality control
 
-Review every assembly and final export. Read `qualidade.md` and record manual results there. For another export run `python3 editor.py qualidade "$montage" "$video"` with `video` set to the exported MP4. This prints a report. Automatic measurements leave audiovisual checks open.
+Review every assembly and final export. Set `video` to the actual MP4 and run the following command. Pass `--overlays` for a nonstandard spec.
+
+```sh
+python3 editor.py qualidade "$montage" "$video" --frames
+```
+
+**Before delivery, dispatch a fresh read-only verifier subagent** who did not author the edit. Give it the returned directory, the visibility rules, and the framing and layout requirements. Have it inspect every PNG listed in `frames.json`, including mask edges and visible-screen intervals, camera changes, opening signature and animation samples. Request timestamped findings about disclosure, clipping, face position and subtitle clearance, plus coverage and unresolved checks. Never include secret values. If an independent review is unavailable or incomplete, flag it as pending and withhold delivery. Resolve issues, regenerate samples for changed media and repeat the independent check. Still samples cannot verify moving masks, audio or caption timing.
+
+Read `qualidade.md` and record manual results there. For another export run `python3 editor.py qualidade "$montage" "$video"` with `video` set to the exported MP4. This prints a report. Automatic measurements leave audiovisual checks open.
 
 - Verify resolution, aspect ratio, separate track start times and durations, sync within the reported tolerance, loudness near −14 LUFS and true peak at or below −1 dBTP. Investigate black frames and pauses above threshold.
-- Listen across every splice and watch lip sync, UI continuity and results. Check subtitle wording, timing and readability. Verify the approved audio is unchanged on visual revisions.
+- Listen across every splice and watch lip sync, UI continuity and results. Check subtitle wording, timing and readability. Verify the approved audio is unchanged on visual revisions. For requested SFX mixes, listen to each cue against the original narration and recheck AAC loudness, true peak and sync.
 - Inspect signature entrance, full banner and exit. Compare full-screen shots with the uncropped camera source, including the chin and headroom. Check camera switches, side-camera face position and orientation, effect entrances and exits, the frame before the closing switch, the first closing frame and the last frame.
 - Inspect every protected interval before appearance, at entry, throughout motion and at exit. Check the image, audio and captions. Log sanitized results. Withhold exposed exports and fix the source of the leak before delivery. Report any checks still pending.
 

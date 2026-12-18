@@ -1,4 +1,6 @@
 """Decisões editoriais e conversão entre a linha do tempo original e a montada."""
+import hashlib
+import json
 import re
 import textwrap
 
@@ -159,3 +161,12 @@ def exportar_legendas(pasta, cues):
         vtt.append(f"{tempo(a)} --> {tempo(b)}\n{texto}\n")
     (pasta / "legendas.srt").write_text("\n".join(srt), encoding="utf-8")
     (pasta / "legendas.vtt").write_text("\n".join(vtt), encoding="utf-8")
+
+
+def revisao(dados):
+    return hashlib.sha256(json.dumps(dados, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def revisao_projeto(meta, palavras, itens, comp=None):
+    dados = (meta, palavras, itens, comp) if comp is not None else (meta, palavras, itens)
+    return revisao(dados)

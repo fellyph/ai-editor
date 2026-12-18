@@ -6,6 +6,34 @@ Fluxo local assistido por IA para editar tutoriais, demonstrações de interface
 
 O guia editorial completo está em [EDITING-GUIDE.md](EDITING-GUIDE.md), e a Agent Skill pronta para uso fica em [`.agents/skills/edit-channel-video/SKILL.md`](.agents/skills/edit-channel-video/SKILL.md).
 
+
+## Aceleração, revisão e prévias
+
+O Whisper usa Metal quando disponível e tenta a CPU em caso de falha. Para forçar a CPU, use `analisar --cpu`. Em `montar`, na aplicação de camadas com `efeitos` e na entrega 4K com `finalizar`, escolha `--encoder auto|videotoolbox|libx264`. O modo automático tenta o VideoToolbox no macOS e recorre ao libx264. A finalização comum copia o vídeo.
+
+```sh
+python3 editor.py revisar projects/tutorial/work
+montagem=projects/tutorial/work/assemblies/REVISION_CODE
+python3 editor.py revisar "$montagem"
+```
+
+A revisão local sincroniza texto, marcadores e vídeo. As notas ficam em `review-notes.json`. Exporte as decisões em JSON ou salve alterações validadas em `decisoes.json`. Gere e apresente o plano atualizado para aprovação. Use Ctrl+C para encerrar o servidor. Proteja a prévia da fonte em `_technical/`, que pode conter informações privadas.
+
+Depois da aprovação da montagem, use o [catálogo](.agents/skills/edit-channel-video/references/catalog.md) e o [exemplo de configuração](README.md#storyboard-and-incremental-rendering). Cada intervenção aceita `start` em segundos da montagem, `source_ms` em milissegundos da fonte ou `anchor_text` com uma frase única da transcrição aprovada. Escolha um único campo por intervenção. Defina `theme` como `default`, `terminal` ou `studio`.
+
+```sh
+python3 editor.py storyboard "$montagem"
+python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental
+python3 editor.py finalizar "$montagem" "$visual"
+python3 editor.py qualidade "$montagem" "$final" --frames
+```
+
+Confira `storyboard.html` antes de renderizar. Defina `visual` com o MP4 indicado por `efeitos` e `final` com o MP4 entregue. A renderização incremental reutiliza clipes transparentes verificados. Use `--uhd` para gerar o MOV 4K e passe esse arquivo a `finalizar --camada-4k`. Escolha sons opcionais na [biblioteca local](assets/sfx/index.html) com `sfx` e `sfx_db` (padrão −18 dB). Sem sons, o áudio aprovado é copiado. Peça a um revisor independente que confira os PNGs de `qc-frames/` e complete a revisão audiovisual antes da entrega.
+
+Na exportação 4K, o editor evita decodificar intervalos longos sem câmera, pula a ampliação da tela quando o apresentador ocupa todo o quadro e verifica quadros pretos durante a codificação. Para cenas personalizadas, preserve o MOV 4K e o JSON correspondente. Repita `finalizar --camada-4k` com o mesmo encoder após alterar apenas quebras de linha, idioma da legenda ou efeitos sonoros. O editor verifica os arquivos originais e a entrega anterior, copia a imagem e compara os dados e tempos de cada pacote H.264. A nova entrega passa por medições de áudio e sincronismo. Repetir um pedido idêntico retorna a entrega verificada.
+
+Para validar uma otimização sem mudanças visuais, execute `python3 editor.py qualidade "$montagem" "$final" --comparar-video "$referencia"` com os dois MP4 em 4K. A comparação exige formato, cor, tempos de apresentação e pixels idênticos. O primeiro quadro divergente é indicado em contagem a partir de zero. O áudio da nova entrega passa pelas medições habituais. A comparação entre arquivos abrange apenas o vídeo. Consulte as [medições com o Antigravity](BENCHMARKS.md#full-length-antigravity-4k-export).
+
 ## Começar com uma gravação
 
 Abra esta pasta no seu agente de código e peça, por exemplo: *"Analise o vídeo em `/caminho/tutorial.mov` com o perfil Educational e me apresente o plano de cortes."* Para usar diretamente pelo terminal na raiz do projeto:

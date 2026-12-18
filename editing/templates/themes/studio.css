@@ -1,0 +1,11 @@
+:root {
+  --bg-card: #191631f5;
+  --bg-pill: #191631f5;
+  --bg-item: #343058;
+  --accent-blue: #5342bd;
+  --accent-emerald: #ffc088;
+  --accent-emerald-bright: #ffe0bb;
+  --text-secondary: #e5ddff;
+}
+.card, .chapter-pill, .url-pill { border-color: #ffc088; box-shadow: 0 6px 24px #100f295c; }
+.card .title, .chapter-pill-title { letter-spacing: -.015em; }

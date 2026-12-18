@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 """Fluxo local de edição com decisões editoriais por revisão."""
 import argparse
-import hashlib
-import json
 import math
 import os
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fractions import Fraction
 
+from editing.beats import carregar_beats
 from editing.framing import montar_video_composto, validar_composicao
-from editing.media import (assinatura, audio_editado, detectar_pausas, ff, ler, normalizar_e_montar,
-                           salvar, sondar, transcrever, video_editado)
+from editing.media import (ENCODERS, assinatura, assinatura_pcm, audio_editado, detectar_pausas, ff, ler,
+                           medir, normalizar_e_montar, salvar, sondar, transcrever, video_editado)
 from editing.overlays import gerar_composicao_html
 from editing.paths import ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir
-from editing.plan import PERFIS, candidatos, exportar_legendas, legendas, relatorio, validar
-from editing.quality import dimensoes, relatorio_qc
+from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relatorio, revisao,
+                          revisao_projeto, validar)
+from editing.quality import comparar_video, dimensoes, extrair_quadros, relatorio_qc
+from editing.review import revisar
+from editing.storyboard import storyboard
+from editing.sound import misturar, preparar_sons
 from editing.sync import sincronizar_cameras
 from editing.versions import relatorio_versoes
 
 RAIZ = Path(__file__).resolve().parent
-
-
-def revisao(dados):
-    return hashlib.sha256(json.dumps(dados, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def carregar(pasta):
@@ -39,11 +39,6 @@ def carregar_composicao(pasta, duracao_ms):
     if not caminho.is_file():
         return None
     return validar_composicao(ler(caminho), duracao_ms)
-
-
-def revisao_projeto(meta, palavras, itens, comp=None):
-    dados = (meta, palavras, itens, comp) if comp is not None else (meta, palavras, itens)
-    return revisao(dados)
 
 
 def preparar(args):
@@ -74,7 +69,7 @@ def preparar(args):
         projeto = Path(tmp)/"project"
         tecnico = projeto/TECHNICAL
         tecnico.mkdir(parents=True)
-        palavras = transcrever(fonte, audio, tecnico, modelo, args.idioma)
+        palavras = transcrever(fonte, audio, tecnico, modelo, args.idioma, args.cpu)
         pausas = detectar_pausas(fonte, audio, minimo/1000, args.limiar_db, duracao)
         itens = candidatos(pausas, palavras, respiro, duracao)
         salvar(tecnico/"fonte.json", meta)
@@ -131,9 +126,9 @@ def montar(args):
             if registro["revisao"] != codigo or assinatura(video) != registro["sha256_montagem"]:
                 raise ValueError("A imagem a reutilizar não corresponde à montagem desta revisão.")
         elif comp is not None:
-            montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ)
+            montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ, args.encoder)
         else:
-            video_editado(meta, cortes, video, trabalho/"video.ffscript")
+            video_editado(meta, cortes, video, trabalho/"video.ffscript", args.encoder)
         mp4 = pacote/"montagem.mp4"
         normalizar_e_montar(video, audio, mp4)
         # A tentativa intermediária fica fora da entrega.
@@ -191,36 +186,49 @@ def sincronizar(args):
 
 
 def efeitos(args):
+    if (args.uhd or args.somente_camada) and not args.incremental:
+        raise ValueError("--uhd e --somente-camada exigem --incremental.")
     reg = ler(args.pasta/"registro.json")
     video = args.pasta/"montagem.mp4"
     if assinatura(video) != reg["sha256_montagem"]:
         raise ValueError("O vídeo difere da montagem registrada.")
-    if args.camada:
-        from editing.motion import aplicar_camada
+    saida = args.pasta/"hyperframes"
+    overlays_spec = carregar_beats(args.pasta, reg, args.overlays, obrigatorio=bool(args.camada or args.incremental))
+    if args.incremental and any("scene" in x for x in overlays_spec["overlays"]):
+        raise ValueError("Cena personalizada requer o scaffold editável e --camada para preservar o JavaScript.")
+    if args.camada or args.incremental:
+        from editing.motion import aplicar_camada, camada_incremental
         if args.burn_subtitles:
-            raise ValueError("Uma camada pronta já deve conter as legendas a queimar.")
-        spec = ler(args.overlays or args.pasta/"overlays.json")
-        destino = args.pasta/"hyperframes"/f"efeitos-{revisao([spec, assinatura(args.camada)])}.mp4"
-        aplicar_camada(video, args.camada, spec, destino)
+            raise ValueError("Não é possível queimar legendas na camada compacta.")
+        camada = args.camada or camada_incremental(args.pasta, video, overlays_spec, args.uhd)
+        if args.uhd or args.somente_camada:
+            return
+        codigo = revisao([reg["sha256_montagem"], overlays_spec, assinatura(camada), args.encoder])
+        destino = saida/f"efeitos-{codigo}.mp4"
+        recibo = destino.with_suffix(".json")
+        if not destino.exists():
+            aplicar_camada(video, camada, overlays_spec, destino, args.encoder)
+            salvar(recibo, dict(sha256=assinatura(destino), spec=overlays_spec,
+                                montagem=reg["sha256_montagem"]))
+        elif not recibo.is_file() or ler(recibo)["sha256"] != assinatura(destino):
+            raise ValueError("Composição existente sem verificação.")
         print(f"Composição visual em {destino.resolve()}")
         return
-    saida = args.pasta/"hyperframes"
-    if saida.exists():
-        raise ValueError("A composição já existe. Abra a versão existente para editar.")
     probe = sondar(video)
     v = next(s for s in probe["streams"] if s["codec_type"] == "video")
     w, h = dimensoes(v)
     dur = float(probe["format"]["duration"])
-    overlays_spec = None
-    if args.overlays is not None:
-        overlays_spec = ler(args.overlays)
-    elif (args.pasta / "overlays.json").is_file():
-        overlays_spec = ler(args.pasta / "overlays.json")
     cues = reg["legendas"] if args.burn_subtitles else None
     conteudo = gerar_composicao_html(
         w, h, dur, video_src="montagem.mp4",
         legendas_cues=cues, overlays_spec=overlays_spec,
     )
+    if saida.exists():
+        # Não sobrescrever alterações manuais nem os arquivos das entregas anteriores.
+        saida = saida/f"preview-{revisao(conteudo)}"
+        if (saida/"index.html").is_file() and (saida/"index.html").read_text() == conteudo:
+            print(f"Composição existente em {saida.resolve()}.")
+            return
     with tempfile.TemporaryDirectory(dir=args.pasta) as tmp:
         pacote = Path(tmp)/"hyperframes"
         pacote.mkdir()
@@ -240,8 +248,17 @@ def qualidade(args):
     entrega = args.video.with_name("exportacao-4k.json")
     if entrega.exists() and ler(entrega)["sha256_video"] == assinatura(args.video):
         comp = dict(comp, output=ler(entrega)["output"])
+    pretos = None
+    if args.frames:
+        snapshot = args.video.with_name("overlays.json")
+        spec = carregar_beats(args.pasta, reg, args.overlays or (snapshot if snapshot.is_file() else None))
+        destino, pretos = extrair_quadros(args.pasta, args.video, reg, spec)
+        print("Quadros para revisão em", destino)
+    if args.comparar_video:
+        quantidade, pretos = comparar_video(args.video, args.comparar_video)
+        print(f"Todos os {quantidade} quadros decodificados e seus tempos coincidem com a referência.")
     print(relatorio_qc(args.video, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                       reg["legendas"], composicao=comp))
+                       reg["legendas"], composicao=comp, escuros=pretos))
 
 
 def _blocos_legenda(arquivo):
@@ -252,24 +269,62 @@ def _blocos_legenda(arquivo):
         yield linhas[:cabecalho], " ".join(linhas[cabecalho:])
 
 
+def parte_visual(spec):
+    return dict(spec, overlays=[{k: v for k, v in x.items() if k not in ("sfx", "sfx_db")}
+                                for x in spec["overlays"]])
+
+
 def finalizar(args):
     reg = ler(args.pasta/"registro.json")
     base = args.pasta/"montagem.mp4"
     if assinatura(base) != reg["sha256_montagem"]:
         raise ValueError("A montagem de referência mudou.")
     video = next(s for s in sondar(args.video)["streams"] if s["codec_type"] == "video")
-    ref = next(s for s in sondar(base)["streams"] if s["codec_type"] == "video")
+    streams = sondar(base)["streams"]
+    ref = next(s for s in streams if s["codec_type"] == "video")
+    voz = next(s for s in streams if s["codec_type"] == "audio")
     tolerancia = 1 / float(Fraction(video["avg_frame_rate"])) + .001
     if not args.camada_4k and abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
         raise ValueError("A duração da composição difere da montagem aprovada. Revise a linha do tempo.")
     comp = reg.get("composicao")
-    codigo = assinatura(args.video)[:16]
+    sha = assinatura(args.video)
+    codigo = sha[:16]
+    recibo = args.video.with_suffix(".json")
+    if args.video.stem.startswith("efeitos-") and recibo.is_file():
+        dados = ler(recibo)
+        if dados["sha256"] != sha or dados["montagem"] != reg["sha256_montagem"]:
+            raise ValueError("A composição visual foi alterada.")
+        spec = dados["spec"]
+        if args.overlays:
+            novo = carregar_beats(args.pasta, reg, args.overlays)
+            if parte_visual(novo) != parte_visual(spec):
+                raise ValueError("A composição visual mudou. Execute efeitos novamente.")
+            spec = novo
+    else:
+        spec = carregar_beats(args.pasta, reg, args.overlays, obrigatorio=args.camada_4k)
+    sons = preparar_sons(spec, float(voz["duration"]))
+    anterior = None
+    controle = {}
     if args.camada_4k:
-        spec = ler(args.pasta/"overlays.json")
-        codigo = revisao(["uhd", reg["sha256_montagem"], codigo, spec, args.idioma_legenda])
+        from editing.uhd import chave_imagem, imagem_verificada, pacotes_video, preparar_uhd, renderizar_uhd
+        chave = chave_imagem(reg, parte_visual(spec), RAIZ, sha, args.encoder)
+        legendas_base = [assinatura(args.pasta/nome) if (args.pasta/nome).is_file() else None
+                         for nome in ("legendas.srt", "legendas.vtt")]
+        codigo = revisao([chave, reg["revisao"], reg["legendas"], legendas_base, args.idioma_legenda, sons])
+        anterior = imagem_verificada(args.pasta, chave, codigo)
+        if anterior and anterior[0].parent.name == codigo:
+            pasta = anterior[0].parent
+            if (not (pasta/"qualidade.md").is_file() or
+                    any(assinatura(pasta/nome) != anterior[1]["legendas"][nome]
+                        for nome in ("legendas.srt", "legendas.vtt"))):
+                raise ValueError("A entrega UHD existente está incompleta ou foi modificada.")
+            print(f"Entrega UHD existente verificada em {pasta.resolve()}.")
+            return
+    elif sons:
+        codigo = revisao([reg["sha256_montagem"], codigo, args.idioma_legenda, sons])
     saida = new_revision(args.pasta, DELIVERIES, codigo)
     saida.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=saida.parent) as tmp, ThreadPoolExecutor(max_workers=4) as pool:
         pacote = Path(tmp)/"delivery"
         pacote.mkdir()
         exportar_legendas(pacote, reg["legendas"])
@@ -279,28 +334,54 @@ def finalizar(args):
             if revisada.is_file() and list(_blocos_legenda(revisada)) == list(_blocos_legenda(pacote/nome)):
                 shutil.copyfile(revisada, pacote/nome)
         final = pacote/"final.mp4"
+        audio = misturar(base, sons, Path(tmp), voz["duration"], voz["channels"])
         if args.camada_4k:
-            from editing.uhd import renderizar_uhd
-            comp = renderizar_uhd(reg, spec, RAIZ, base, args.video, final,
-                                  args.idioma_legenda, Path(tmp)/"uhd.ffscript")
-            salvar(pacote/"exportacao-4k.json", dict(
-                revisao=reg["revisao"], sha256_video=assinatura(final), output=comp["output"]))
-        elif reg["legendas"]:
-            ff("-i", args.video, "-i", base, "-i", pacote/"legendas.srt",
-               "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
-               "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
-               "-metadata:s:s:0", f"language={args.idioma_legenda}",
-               "-disposition:s:0", "default", "-movflags", "+faststart", final)
+            # A faixa AAC já foi codificada e será copiada para o MP4.
+            medicao = pool.submit(medir, audio, "a:0", com_prova=True)
+        if spec:
+            salvar(pacote/"overlays.json", spec)
+        if sons:
+            salvar(pacote/"sfx.json", sons)
+        if args.camada_4k and not anterior:
+            comp = renderizar_uhd(reg, spec, RAIZ, base, args.video, final, args.idioma_legenda,
+                                  Path(tmp)/"uhd.ffscript", args.encoder, audio, controle=controle)
         else:
-            ff("-i", args.video, "-i", base, "-map", "0:v:0", "-map", "1:a:0",
+            imagem = args.video
+            if anterior:
+                imagem, dados_uhd = anterior
+                comp, _ = preparar_uhd(reg, spec)
+                original = pool.submit(pacotes_video, imagem)
+                print(f"Reutilizando vídeo UHD verificado de {imagem.parent.name}.")
+            entrada, trilha = [], []
+            if reg["legendas"]:
+                entrada = ["-i", pacote/"legendas.srt"]
+                trilha = ["-map", "2:0", "-c:s", "mov_text", "-metadata:s:s:0",
+                          f"language={args.idioma_legenda}", "-disposition:s:0", "default"]
+            ff("-i", imagem, "-i", audio, *entrada, "-map", "0:v:0", "-map", "1:a:0", *trilha,
                "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final)
+            if anterior:
+                copia = pool.submit(pacotes_video, final)
+                controle["pretos"] = dados_uhd["pretos"]
+        medida = None
+        if args.camada_4k:
+            pcm_final = pool.submit(assinatura_pcm, final)
+            salvar(pacote/"exportacao-4k.json", dict(
+                revisao=reg["revisao"], sha256_video=assinatura(final), output=comp["output"],
+                imagem=chave, pretos=controle["pretos"],
+                legendas={nome: assinatura(pacote/nome) for nome in ("legendas.srt", "legendas.vtt")}))
+            medida = medicao.result()
+            if pcm_final.result() != medida["sha256_pcm"]:
+                raise ValueError("As amostras ou os tempos do áudio UHD mudaram na cópia.")
         (pacote/"qualidade.md").write_text(
             relatorio_qc(final, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                         reg["legendas"], composicao=comp),
+                         reg["legendas"], composicao=comp, escuros=controle.get("pretos"), medida=medida),
             encoding="utf-8",
         )
+        # A conferência dos pacotes roda junto com a medição do AAC final.
+        if anterior and original.result() != copia.result():
+            raise ValueError("A cópia do vídeo UHD alterou os pacotes ou os tempos.")
         pacote.rename(saida)
-    print(f"Versão final com o áudio aprovado e relatório em {saida.resolve()}.")
+    print(f"Versão final com {len(sons)} efeito(s) de som e relatório em {saida.resolve()}.")
 
 
 def versoes(args):
@@ -316,6 +397,7 @@ def main():
     p.add_argument("--perfil", choices=PERFIS, default="Educational")
     p.add_argument("--modelo", type=Path, default=RAIZ/"models"/"ggml-base.bin")
     p.add_argument("--idioma", default="pt")
+    p.add_argument("--cpu", action="store_true", help="desativar GPU no whisper-cli")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")
     p.set_defaults(func=preparar)
@@ -329,30 +411,51 @@ def main():
     p = sub.add_parser("montar", help="executar uma revisão aprovada")
     p.add_argument("pasta", type=Path)
     p.add_argument("--aprovar", required=True, metavar="REVISAO")
+    p.add_argument("--encoder", choices=ENCODERS, default="auto")
     p.add_argument("--reusar-video", type=Path, metavar="PASTA",
                    help="reutilizar a imagem verificada da mesma revisão ao refazer a mixagem")
     p.set_defaults(func=montar)
+    p = sub.add_parser("storyboard", help="gerar uma página com uma prévia por intervenção")
+    p.add_argument("pasta", type=Path)
+    p.add_argument("--overlays", type=Path)
+    p.set_defaults(func=storyboard)
     p = sub.add_parser("efeitos", help="preparar composição HyperFrames após aprovar a montagem")
     p.add_argument("pasta", type=Path, help="pasta da montagem")
     p.add_argument("--aprovar-montagem", required=True, action="store_true")
+    p.add_argument("--encoder", choices=ENCODERS, default="auto")
     p.add_argument("--burn-subtitles", action="store_true", default=False,
                    help="incluir legendas queimadas na composição HTML")
     p.add_argument("--overlays", type=Path,
                    help="arquivo JSON de overlays (padrão: overlays.json na pasta da montagem, se existir)")
-    p.add_argument("--camada", type=Path, help="aplicar MOV transparente com as animações em sequência, sem lacunas")
+    grupo = p.add_mutually_exclusive_group()
+    grupo.add_argument("--incremental", action="store_true", help="renderizar e reutilizar os clipes por conteúdo")
+    p.add_argument("--uhd", action="store_true", help="gerar só a camada UHD com --incremental")
+    p.add_argument("--somente-camada", action="store_true", help="gerar só o MOV com --incremental")
+    grupo.add_argument("--camada", type=Path, help="aplicar MOV transparente com as animações em sequência, sem lacunas")
     p.set_defaults(func=efeitos)
     p = sub.add_parser("finalizar", help="combinar a composição visual com o áudio aprovado")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path, help="composição renderizada na mesma linha do tempo")
+    p.add_argument("--overlays", type=Path, help="especificação de efeitos para esta entrega")
     p.add_argument("--camada-4k", action="store_true",
                    help="usar como vídeo de entrada um MOV de efeitos UHD compactados e recompor as câmeras")
+    p.add_argument("--encoder", choices=ENCODERS, default="auto")
     p.add_argument("--idioma-legenda", default="por",
                    help="código ISO 639-2 do idioma da legenda (padrão: por)")
     p.set_defaults(func=finalizar)
     p = sub.add_parser("qualidade", help="medir novamente uma exportação MP4 da montagem")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path)
+    p.add_argument("--frames", action="store_true", help="extrair PNGs e índice de eventos para revisão")
+    p.add_argument("--comparar-video", type=Path, metavar="REFERENCIA.mp4",
+                   help="exigir pixels e tempos de apresentação idênticos aos de outro MP4")
+    p.add_argument("--overlays", type=Path)
     p.set_defaults(func=qualidade)
+    p = sub.add_parser("revisar", help="revisar vídeo, texto, decisões e notas no navegador local")
+    p.add_argument("pasta", type=Path)
+    p.add_argument("--porta", type=int, default=0)
+    p.add_argument("--sem-navegador", action="store_true")
+    p.set_defaults(func=revisar)
     p = sub.add_parser("versoes", help="listar revisões de vídeo e sugerir limpeza de disco")
     p.add_argument("pasta", type=Path, help="diretório assemblies da gravação")
     p.add_argument("--limite", type=int, default=3, help="limite de revisões mantidas (padrão: 3)")

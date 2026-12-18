@@ -16,6 +16,10 @@ def _coletar_videos(revisao: Path) -> list[Path]:
         candidatos.extend(sorted(revisao.glob(f"{folder}/*/final.mp4")))
     candidatos.extend(sorted(revisao.glob("hyperframes/version-with-effects*.mp4")))
 
+    for pattern in ("hyperframes/efeitos-*.mp4", "hyperframes/*.mov", "hyperframes/cache/*.mov",
+                    "hyperframes/preview-*/*.mp4", "storyboards/*/*.png", "qc-frames/*/*.png"):
+        candidatos.extend(sorted(revisao.glob(pattern)))
+
     vistos: set[Path] = set()
     arquivos: list[Path] = []
     for p in candidatos:
