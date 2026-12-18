@@ -131,6 +131,26 @@ class TestCLIEndToEnd(unittest.TestCase):
         salvar(projeto / "decisoes.json", [])
         return projeto
 
+    def test_reducao_de_eco_preserva_duracao_e_atenua_cauda(self):
+        from editing.media import audio_editado
+
+        fonte = self.tmp / "voz.wav"
+        ff("-f", "lavfi", "-i", "sine=frequency=900:sample_rate=48000:duration=2",
+           "-af", "volume=0.02:enable='gte(t,1)'", fonte)
+        meta = {"fonte": str(fonte), "audio": 0, "duracao_ms": 2000}
+        niveis = []
+        for modo in ("padrao", "reduzido"):
+            if modo == "reduzido":
+                meta["reduzir_eco"] = True
+            saida = self.tmp / f"{modo}.flac"
+            audio_editado(meta, [(0, 900), (1100, 2000)], [], saida, saida.with_suffix(".ffscript"))
+            self.assertAlmostEqual(float(sondar(saida)["format"]["duration"]), 1.8, places=3)
+            pcm = array("h", subprocess.check_output(
+                ["ffmpeg", "-v", "error", "-i", str(saida), "-f", "s16le", "-"]))
+            niveis.append((max(pcm[:24000]), max(pcm[-12000:])))
+        self.assertAlmostEqual(niveis[1][0] / niveis[0][0], 1, delta=.08)
+        self.assertLess(niveis[1][1], niveis[0][1] * .6)
+
     def test_refaz_mixagem_apenas_com_imagem_verificada_da_mesma_revisao(self):
         fonte = self.tmp / "screen.mp4"
         _criar_video_sintetico(fonte, 320, 180, 4.2)

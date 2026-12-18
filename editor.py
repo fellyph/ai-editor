@@ -195,6 +195,15 @@ def efeitos(args):
     video = args.pasta/"montagem.mp4"
     if assinatura(video) != reg["sha256_montagem"]:
         raise ValueError("O vídeo difere da montagem registrada.")
+    if args.camada:
+        from editing.motion import aplicar_camada
+        if args.burn_subtitles:
+            raise ValueError("Uma camada pronta já deve conter as legendas a queimar.")
+        spec = ler(args.overlays or args.pasta/"overlays.json")
+        destino = args.pasta/"hyperframes"/f"efeitos-{revisao([spec, assinatura(args.camada)])}.mp4"
+        aplicar_camada(video, args.camada, spec, destino)
+        print(f"Composição visual em {destino.resolve()}")
+        return
     saida = args.pasta/"hyperframes"
     if saida.exists():
         raise ValueError("A composição já existe. Abra a versão existente para editar.")
@@ -227,8 +236,20 @@ def efeitos(args):
 
 def qualidade(args):
     reg = ler(args.pasta/"registro.json")
+    comp = reg.get("composicao")
+    entrega = args.video.with_name("exportacao-4k.json")
+    if entrega.exists() and ler(entrega)["sha256_video"] == assinatura(args.video):
+        comp = dict(comp, output=ler(entrega)["output"])
     print(relatorio_qc(args.video, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                       reg["legendas"], composicao=reg.get("composicao")))
+                       reg["legendas"], composicao=comp))
+
+
+def _blocos_legenda(arquivo):
+    blocos = arquivo.read_text(encoding="utf-8").strip().split("\n\n")
+    cabecalho = 2 if arquivo.suffix == ".srt" else 1
+    for bloco in blocos:
+        linhas = bloco.splitlines()
+        yield linhas[:cabecalho], " ".join(linhas[cabecalho:])
 
 
 def finalizar(args):
@@ -239,16 +260,32 @@ def finalizar(args):
     video = next(s for s in sondar(args.video)["streams"] if s["codec_type"] == "video")
     ref = next(s for s in sondar(base)["streams"] if s["codec_type"] == "video")
     tolerancia = 1 / float(Fraction(video["avg_frame_rate"])) + .001
-    if abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
+    if not args.camada_4k and abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
         raise ValueError("A duração da composição difere da montagem aprovada. Revise a linha do tempo.")
-    saida = new_revision(args.pasta, DELIVERIES, assinatura(args.video)[:16])
+    comp = reg.get("composicao")
+    codigo = assinatura(args.video)[:16]
+    if args.camada_4k:
+        spec = ler(args.pasta/"overlays.json")
+        codigo = revisao(["uhd", reg["sha256_montagem"], codigo, spec, args.idioma_legenda])
+    saida = new_revision(args.pasta, DELIVERIES, codigo)
     saida.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
         pacote = Path(tmp)/"delivery"
         pacote.mkdir()
         exportar_legendas(pacote, reg["legendas"])
+        # Preserve a divisão revisada das linhas sem aceitar novos textos ou tempos.
+        for nome in ("legendas.srt", "legendas.vtt"):
+            revisada = args.pasta/nome
+            if revisada.is_file() and list(_blocos_legenda(revisada)) == list(_blocos_legenda(pacote/nome)):
+                shutil.copyfile(revisada, pacote/nome)
         final = pacote/"final.mp4"
-        if reg["legendas"]:
+        if args.camada_4k:
+            from editing.uhd import renderizar_uhd
+            comp = renderizar_uhd(reg, spec, RAIZ, base, args.video, final,
+                                  args.idioma_legenda, Path(tmp)/"uhd.ffscript")
+            salvar(pacote/"exportacao-4k.json", dict(
+                revisao=reg["revisao"], sha256_video=assinatura(final), output=comp["output"]))
+        elif reg["legendas"]:
             ff("-i", args.video, "-i", base, "-i", pacote/"legendas.srt",
                "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
                "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
@@ -259,7 +296,7 @@ def finalizar(args):
                "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final)
         (pacote/"qualidade.md").write_text(
             relatorio_qc(final, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                         reg["legendas"], composicao=reg.get("composicao")),
+                         reg["legendas"], composicao=comp),
             encoding="utf-8",
         )
         pacote.rename(saida)
@@ -302,10 +339,13 @@ def main():
                    help="incluir legendas queimadas na composição HTML")
     p.add_argument("--overlays", type=Path,
                    help="arquivo JSON de overlays (padrão: overlays.json na pasta da montagem, se existir)")
+    p.add_argument("--camada", type=Path, help="aplicar MOV transparente com as animações em sequência, sem lacunas")
     p.set_defaults(func=efeitos)
     p = sub.add_parser("finalizar", help="combinar a composição visual com o áudio aprovado")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path, help="composição renderizada na mesma linha do tempo")
+    p.add_argument("--camada-4k", action="store_true",
+                   help="usar como vídeo de entrada um MOV de efeitos UHD compactados e recompor as câmeras")
     p.add_argument("--idioma-legenda", default="por",
                    help="código ISO 639-2 do idioma da legenda (padrão: por)")
     p.set_defaults(func=finalizar)

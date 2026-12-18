@@ -152,6 +152,29 @@ class TestMontarVideoComposto(unittest.TestCase):
                 self.assertGreater(pixels[(7 * 180 + 96) * 320 + 293], 200)
                 self.assertLess(pixels[(7 * 180 + 96) * 320 + 219], 20)
 
+    def test_desfoque_de_camera_com_referencia_apenas_de_audio(self):
+        audio, cam, saida = self.tmp / "audio.wav", self.tmp / "cam.mp4", self.tmp / "saida.mp4"
+        ff("-f", "lavfi", "-i", "anullsrc=d=2", audio)
+        ff("-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2",
+           "-vf", "drawbox=x=76:y=0:w=8:h=90:c=white:t=fill", "-c:v", "libx264", cam)
+        meta = {"fonte": str(audio), "video": None, "duracao_ms": 2000}
+        comp = {
+            "output": {"width": 160, "height": 90, "fps": 10},
+            "cameras": [{"id": "cam", "path": str(cam)}],
+            "segments": [{"start_ms": 0, "end_ms": 2000, "layout": "fullscreen_cam", "camera": "cam"}],
+            "blurs": [{"start_ms": 1000, "end_ms": 1500, "x": 40, "y": 10, "w": 80, "h": 70}],
+        }
+        montar_video_composto(meta, comp, [(500, 1000)], [(0, 500), (1000, 2000)],
+                              saida, self.tmp / "graph.ff", self.tmp)
+        pixels = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(saida), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+        ])
+        centro = pixels[45*160+80::160*90]
+        self.assertEqual(len(centro), 15)
+        self.assertGreater(centro[4], 200)
+        self.assertLess(max(centro[5:10]), 100)
+        self.assertGreater(centro[11], 200)
+
     def test_cortes_fracionarios_nao_acumulam_quadros_antes_do_desfoque(self):
         tela = self.tmp / "screen.mp4"
         _gerar_video(tela, "blue", 3.0, w=160, h=90)

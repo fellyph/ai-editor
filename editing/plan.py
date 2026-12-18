@@ -57,6 +57,8 @@ def intervalo(registro, duracao, vazio=False):
 
 def validar(meta, palavras, itens, aprovar=False):
     duracao = meta["duracao_ms"]
+    if not isinstance(meta.get("reduzir_eco", False), bool):
+        raise ValueError("reduzir_eco deve ser um booleano.")
     anterior = 0
     for p in palavras:
         a, b = intervalo(p, duracao)
@@ -108,6 +110,8 @@ def relatorio(meta, itens, cortes, revisao):
               f"**{tempo(duracao-removido)}** · redução **{100*removido/duracao:.2f}%**.",
               "", "| Início | Fim | Candidato | Remoção selecionada | Decisão | Motivo | Confiança | Continuidade | Justificativa |",
               "|---|---|---:|---:|---|---|---|---|---|"]
+    if meta.get("reduzir_eco") is True:
+        linhas[6:6] = ["Áudio da fonte com redução leve da reverberação entre frases.", ""]
     for x in itens:
         a,b = x["inicio_ms"], x["fim_ms"]
         decisao = x["decisao"]

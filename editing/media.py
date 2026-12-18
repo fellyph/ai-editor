@@ -78,6 +78,11 @@ def audio_editado(meta, trechos, itens, saida, graph):
     # fades de até 4 ms que não deslocam a linha do tempo.
     saidas = "".join(f"[src{i}]" for i in range(len(trechos)))
     tratamentos = ""
+    if meta.get("reduzir_eco") is True:
+        # Expansão suave antes das emendas, para reduzir a cauda entre frases
+        # sem interromper a voz nem deslocar o áudio da captura de tela.
+        tratamentos = (",highpass=f=70,equalizer=f=320:t=q:w=1:g=-1.5,"
+                       "agate=threshold=0.009:ratio=1.8:range=0.32:attack=3:release=70:knee=4")
     for it in itens:
         if it["decisao"] == "atenuar":
             a, b = segundos(it["inicio_ms"]), segundos(it["fim_ms"])

@@ -1,6 +1,6 @@
 ---
 name: edit-channel-video
-description: Plan, edit, review or revise Fellyph’s channel recordings with editor.py, including camera sync, privacy, subtitles, HyperFrames and version checks. Also use for YouTube copy based on a channel edit.
+description: Plan, edit, review or revise Fellyph’s channel recordings with editor.py, including camera sync, privacy, subtitles, HyperFrames, optional 3D animation and version checks. Also use for YouTube copy based on a channel edit.
 ---
 
 # Channel video editing
@@ -27,11 +27,23 @@ python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Edu
 
 Before proposing cuts, listen across both boundaries of each candidate and watch the corresponding screen interval. Compare speech, transcript and visible actions. If the media cannot be checked, identify the unverified intervals and leave decisions open.
 
+### Presenter, voice and pacing
+
+- Keep the presenter's real camera visible throughout every slide, including diagrams, concepts, transitions between slides and camera-file boundaries. Use a large mirrored portrait on the right. Fill the available column while leaving the text, graphics and subtitle area clear. Measure the layout and check each distinct slide as described in [composition](references/composition.md).
+- Use only the selected screen-capture narration across the entire program. Check for duplicate tracks and audible room reflections. When reducing room echo, compare quiet consonants, breaths and phrase endings at matched loudness. For quiet reverb tails the CLI supports `"reduzir_eco": true` in `_technical/fonte.json` before planning. Recheck the sound after normalization.
+- Scan the whole narration for stretched thinking sounds such as “ahhh”, “ééé” and “umm”, repeated articles, pronouns and false starts, including those omitted by Whisper. Listen in context to tell a hesitation from a meaningful vowel, emphasis, a question or a technical name. Keep the clean take, trim between words, leave natural breathing room and audition the splice. Document any hesitation kept to protect speech or a visible action.
+
 1. Correct words, names, technical terms and word boundaries in `_technical/transcricao.json`. Use original recording milliseconds. Recheck candidate boundaries after corrections.
 2. Keep the last complete, accurate take and any unique material from previous attempts. Listen for missed fillers such as isolated “né”. Preserve genuine questions and names like “Neon”. Keep reading time, natural breaths, clicks, typing, transitions and visible results needed to follow the demo.
 3. In `decisoes.json` resolve each candidate with `cortar` or `preservar`. Record `motivo`, `confianca`, `impacto` and a specific `justificativa`, including why each retained pause matters. Consolidate overlapping cuts, cut between words and keep speech out of `pausa` cuts. For noise over a useful action, use `tipo: atenuação` with `decisao: atenuar` and negative `ganho_db`.
-4. **Inspect privacy even when unprompted.** Check screen changes, terminals, settings, logins, notifications and spoken content. Log only the interval, region, data category and treatment. Mask uncertain personal identifiers unless confirmed public. Locate spoken secrets before redacting the reviewed transcript. Plan a synchronized cut between words, using a non-pause decision for speech. If that loses an essential action, look for a safe alternate take. The CLI has no true mute. If no safe edit preserves the action, flag the conflict and leave it open. Keep raw analysis local and exclude secrets from reports, subtitles, overlays and chat.
+4. **Inspect privacy even when unprompted.** Apply the [visibility rules](#visibility-rules) when checking screen changes, terminals, settings, logins, notifications and spoken content. Log only the interval, region, data category and treatment. Locate spoken secrets before redacting the reviewed transcript. Plan a synchronized cut between words, using a non-pause decision for speech. If that loses an essential action, look for a safe alternate take. The CLI has no true mute. If no safe edit preserves the action, flag the conflict and leave it open. Keep raw analysis local and exclude secrets from reports, subtitles, overlays and chat.
 5. Before generating the plan, use the [composition instructions](references/composition.md) for sync, layout, side-camera face centering, menu bar crop, opening signature and localized blurs. Keep the full camera frame in every `fullscreen_cam` shot. Apply face-centered cropping only to `screen_pip`. All privacy protections must be effective in `montagem.mp4`.
+
+### Visibility rules
+
+- **Slides.** Leave the prepared slide content visible, including example emails, machine names, URLs and terminal examples. Check separately for incidental notifications, account menus or other live content that appears over the slides.
+- **Live demos.** Show the machine name and remote session addresses when the presenter confirms they are temporary and safe to display for that recording. Apply this across scrolling, selections and reconnections. In a shell prompt, mask only the private username if the machine name can be shown.
+- **Private data.** Continue protecting real account emails, credentials, tokens and unrelated private data. Mask uncertain personal identifiers unless the presenter confirms they can be shown.
 
 ## Present the plan and wait for approval
 
@@ -58,6 +70,10 @@ montage="$work/assemblies/$rev"
 Reuse an existing matching assembly. Complete [quality control](#quality-control) and deliver links to `montagem.mp4`, `legendas.srt`, `legendas.vtt` and `qualidade.md`. Keep `registro.json` and `plano-aprovado.md` with the revision.
 
 **Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. For a requested effects pass, follow [HyperFrames and delivery](references/delivery.md). Space interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
+
+### Optional 3D animation
+
+Use local 3D animation when requested or when depth and movement help explain a concept. A brief cue can highlight a command or change of state. For a diagram that explains a whole slide, the animation can fill the diagram area from the slide entrance to the next slide. Match changes in the scene to the narration. Keep the presenter, essential text, real controls, results and subtitle area clear. Follow the [3D workflow](references/delivery.md#optional-3d-scenes) for rendering and checks.
 
 ## Quality control
 

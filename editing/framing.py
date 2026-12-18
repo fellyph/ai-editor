@@ -106,6 +106,16 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
             ]
         cam_norm = dict(c)
         cam_norm.update(id=cid, path=cpath.strip(), offset_ms=offset_ms, face_center=fc)
+        if "face_track_x" in c:
+            track = c["face_track_x"]
+            if not isinstance(track, list) or not track:
+                raise ValueError(f"cameras[{i}].face_track_x deve listar pares [ms, x].")
+            anterior = -1
+            for ponto in track:
+                if not isinstance(ponto, list) or len(ponto) != 2:
+                    raise ValueError("Cada ponto de face_track_x deve conter [ms, x].")
+                anterior = _exigir_int(ponto[0], "face_track_x.ms", anterior + 1, duracao_ms)
+                _exigir_int(ponto[1], "face_track_x.x", minimo=0)
         cameras.append(cam_norm)
 
     default_pip_w = 420 if out_w >= 1920 else _par(max(64, int(out_w * 0.22)))
@@ -366,6 +376,27 @@ def _recorte_aspecto(src_w: int, src_h: int, alvo_w: int, alvo_h: int) -> tuple[
     return _par(cw), _par(ch)
 
 
+def _posicao_lateral(track, inicio, fim, largura, recorte):
+    """Interpola o centro na linha do tempo da tela, inclusive após cortes."""
+    pontos = [(ms - inicio, max(0, min(x - recorte // 2, largura - recorte)))
+              for ms, x in track]
+    # Inclua os dois pontos que delimitam a fatia para não reiniciar a posição.
+    i = max((i for i, (t, _) in enumerate(pontos) if t <= 0), default=0)
+    j = next((i for i, (t, _) in enumerate(pontos) if t >= fim - inicio), len(pontos)-1)
+
+    def trecho(a, b):
+        t0, x0 = pontos[a]
+        t1, x1 = pontos[b]
+        if a == b:
+            return str(x0)
+        if b == a + 1:
+            return f"{x0}+({x1-x0})*clip((1000*t-({t0}))/{t1-t0},0,1)"
+        meio = (a + b) // 2
+        return f"if(lt(1000*t,{pontos[meio][0]}),{trecho(a, meio)},{trecho(meio, b)})"
+
+    return f"'2*round(({trecho(i, j)})/2)'"
+
+
 def montar_video_composto(
     meta: dict,
     comp: dict,
@@ -376,6 +407,20 @@ def montar_video_composto(
     raiz: Path,
 ) -> None:
     """Constrói e executa o filtergraph FFmpeg composto (recorte, blurs, câmeras e assinatura)."""
+    entradas, filtros, fps = grafo_composicao(meta, comp, mantidos, raiz)
+    graph.write_text(";\n".join(filtros) + "\n", encoding="utf-8")
+    ff(
+        *entradas,
+        "-/filter_complex", graph,
+        "-map", "[v]",
+        "-r", fps,
+        "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p",
+        saida,
+    )
+
+
+def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=MARGEM_PIP):
+    """Reutiliza a mesma sincronização e o enquadramento ao trocar a resolução de entrega."""
     if not mantidos:
         raise ValueError("A montagem precisa preservar pelo menos um trecho.")
     norm = validar_composicao(comp, meta["duracao_ms"])
@@ -397,7 +442,17 @@ def montar_video_composto(
     cams_por_id = {c["id"]: c for c in norm["cameras"]}
     fatias = _particionar_fatias(mantidos, norm["segments"]) if norm["segments"] else []
 
-    entradas: list = ["-i", meta["fonte"]]
+    entradas: list = ["-i", fundo_aprovado or meta["fonte"]]
+    if fundo_aprovado is not None:
+        # A tela já tem cortes e máscaras. Unir trechos contíguos reduz as
+        # ramificações do filtro sem alterar o relógio de nenhuma câmera.
+        unidas = []
+        for fatia in fatias:
+            if unidas and fatia["layout"] == unidas[-1]["layout"] == "fullscreen_screen":
+                unidas[-1]["m_end"] = fatia["m_end"]
+            else:
+                unidas.append(fatia)
+        fatias = unidas
     cam_indices: dict[str, int] = {}
     cam_dims: dict[str, tuple[int, int]] = {}
     cam_busca: dict[str, int] = {}
@@ -428,7 +483,10 @@ def montar_video_composto(
     filtros: list[str] = []
     precisa_tela = (not fatias) or any(f["layout"] != "fullscreen_cam" for f in fatias)
 
-    if precisa_tela:
+    if precisa_tela and fundo_aprovado is not None:
+        filtros.append(f"[0:v:0]settb=1/{fps},setpts=N,"
+                       f"scale={out_w}:{out_h}:flags=lanczos,setsar=1[v_screen]")
+    elif precisa_tela:
         cadeia_tela: list[str] = []
         if norm["screen_crop"]:
             sc = norm["screen_crop"]
@@ -510,17 +568,19 @@ def montar_video_composto(
                     fc = tuple(cam["face_center"]) if cam["face_center"] is not None else None
                     rw, rh = _recorte_aspecto(cw_src, ch_src, pw, ph)
                     cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
+                    if cam.get("face_track_x"):
+                        cx = _posicao_lateral(cam["face_track_x"], f["src_start"], f["src_end"], cw_src, cw)
                     filtros.append(
                         f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
                         f"{ajuste},"
                         f"crop={cw}:{ch}:{cx}:{cy},hflip,"
                         f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=yuv420p[pip_{i}]"
                     )
-                    ox = max(0, out_w - pw - MARGEM_PIP)
+                    ox = max(0, out_w - pw - margem)
                     oy = (
-                        MARGEM_PIP
+                        margem
                         if f["pip_corner"] == "top_right"
-                        else max(0, out_h - ph - MARGEM_PIP)
+                        else max(0, out_h - ph - margem)
                     )
                     filtros.append(
                         f"[bg_{i}][pip_{i}]overlay={ox}:{oy}:eof_action=pass[seg_{i}]"
@@ -532,6 +592,12 @@ def montar_video_composto(
         else:
             filtros.append("".join(seg_pads) + f"concat=n={len(seg_pads)}:v=1:a=0,settb=1/{fps},setpts=N[v_comp]")
             v_comp = "v_comp"
+
+    # Em sequências de câmeras sobre uma faixa de áudio não há tela de fundo.
+    # Nesse caso as máscaras protegem a imagem já montada, antes da assinatura.
+    if not precisa_tela and meta.get("video") is None and norm["blurs"]:
+        filtros.extend(filtro_blurs(norm["blurs"], v_comp, "v_cam_protegida", mantidos=mantidos))
+        v_comp = "v_cam_protegida"
 
     if sig_idx is not None:
         dur_s = f"{sig['duration_s']:g}"
@@ -548,12 +614,4 @@ def montar_video_composto(
     else:
         filtros.append(f"[{v_comp}]null[v]")
 
-    graph.write_text(";\n".join(filtros) + "\n", encoding="utf-8")
-    ff(
-        *entradas,
-        "-/filter_complex", graph,
-        "-map", "[v]",
-        "-r", fps,
-        "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p",
-        saida,
-    )
+    return entradas, filtros, fps

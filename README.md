@@ -38,6 +38,8 @@ This writes camera offsets, drift measurements, and correlation scores into `pro
 
 The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when analyzing a recording with a different noise floor. The detector splits the preserved breath across both ends of the pause.
 
+For a moving presenter, a camera can also include `"face_track_x": [[10000, 2020], [12000, 2200]]`. The portrait follows the horizontal position in camera pixels, interpolated on the original screen clock in milliseconds. Use increasing timestamps and verify the framing after cuts.
+
 ## Reviewing the Edit Plan
 
 1. Open `projects/tutorial/work/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.
@@ -64,6 +66,8 @@ Generate and present the updated plan. This command validates timestamps, detect
 ```sh
 python3 editor.py plano projects/tutorial/work
 ```
+
+For a screen recording with audible room tails, set `"reduzir_eco": true` in `work/_technical/fonte.json` before generating the plan. This optional setting applies a 70 Hz high-pass filter, a small low-mid cut and gentle downward expansion before loudness normalization. Compare quiet consonants and phrase endings at matched loudness. This reduces quiet reflections between phrases and cannot remove echoes that overlap speech. Omit the setting to retain the default processing.
 
 ## First Assembly
 
@@ -107,11 +111,15 @@ The composition hardlinks the assembly (avoiding duplicate video copies), reads 
 npx hyperframes@0.9.107 render --fps 30 --output version-with-effects.mp4
 ```
 
+For long recordings you can render just the graphics as a transparent MOV. Prepare a graphics-only composition with the non-overlapping overlays placed consecutively in JSON order, without the gaps between them. Match the montage resolution and frame rate. Each clip must occupy exactly `round(duration * fps)` frames. Use the original montage timestamps in `overlays.json`. From the repository root, run `python3 editor.py efeitos "$montagem" --aprovar-montagem --camada graphics.mov` and use the printed MP4 path for finalization. In this mode an optional `"zoom": [1.35, 960, 400]` on a clip smoothly enlarges the underlying footage around that output pixel. Place graphics in their final screen coordinates and keep zoom ranges within full-screen interface shots.
+
 Back at the repository root, finalize the visual delivery. This step muxes the rendered video with the approved AAC audio track, exports `.srt`/`.vtt` sidecars, and embeds selectable `mov_text` soft subtitles (`--idioma-legenda por` by default; pass `--idioma-legenda eng` for English):
 
 ```sh
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
+
+For a 3840 × 2160 delivery from a Full HD assembly with its original cameras, render the graphics-only sequence above with `--resolution landscape-4k --format mov`. Keep the original Full HD coordinates in `overlays.json`. Run `python3 editor.py finalizar "$montagem" graphics-4k.mov --camada-4k` to recompose the original camera footage and signature over the upscaled, privacy-protected screen. This copies the approved narration and adds selectable subtitles in a separate delivery. The recording of the screen retains its source detail.
 
 The final video, subtitles, and QC report are written to a new folder under `deliveries/`. To measure any other MP4 (including an export with an intentional new mix), run:
 
