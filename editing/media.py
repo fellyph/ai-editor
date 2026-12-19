@@ -63,8 +63,11 @@ def transcrever(fonte, audio, tecnico, modelo, idioma, cpu=False):
     wav = tecnico / "voz-16k.wav"
     ff("-i", fonte, "-map", f"0:{audio}", "-af", "aresample=async=1:first_pts=0",
        "-ar", 16000, "-ac", 1, "-c:a", "pcm_s16le", wav)
-    prefixo = tecnico / "whisper"
-    opcoes = ["-m", modelo, "-l", idioma, "-f", wav, "-ml", 1, "-sow", "-ojf", "-of", prefixo]
+    return reconhecer(wav, tecnico / "whisper", modelo, idioma, cpu)
+
+
+def reconhecer(wav, prefixo, modelo, idioma, cpu, extras=()):
+    opcoes = ["-m", modelo, "-l", idioma, "-f", wav, "-ml", 1, "-sow", "-ojf", "-of", prefixo, *extras]
     try:
         executar(["whisper-cli", *(["-ng"] if cpu else []), *opcoes])
     except ValueError:

@@ -56,6 +56,27 @@ O limiar acústico inicial é `-35 dB`. Ajuste com `--limiar-db -40` ao analisar
 
 Em `composition.json`, o modo `fullscreen_cam` mantém a imagem inteira da câmera, sem zoom nem espelhamento. O padrão `"framing": "fit"` preserva as proporções e acrescenta margens se necessário. Só a câmera lateral (`screen_pip`) usa `face_center` para centralizar o rosto no recorte vertical espelhado.
 
+## Recuperação da fala e revisão em grupo
+
+Em análises novas, o editor salva a primeira passagem em `_technical/words-initial.json` e reprocessa lacunas, marcadores e palavras longas com atividade sonora. Acrescente `--vocabulario "Antigravity CLI, GitHub"` ao comando `analisar` para orientar as tentativas com termos públicos. Use `--sem-recuperacao` para uma passagem única. Confira todos os intervalos de `_technical/recovery.json` no áudio. O estado `proposta` indica texto incorporado ao rascunho. Os estados `revisar` e `falha` mantêm o original para correção manual. O editor preserva os projetos existentes.
+
+Assista primeiro à gravação inteira. Pressione N para anotar. Em **Decisões**, confira trechos sobrepostos juntos e use **Ouvir junção** para simular cada corte na fonte. A busca do navegador é aproximada. Confira as emendas reais na montagem. Com uma decisão em foco, pressione C para cortar ou P para preservar, escreva a justificativa e salve. Use `revisar projects/tutorial/work --listar-janelas` para obter tempos e índices em JSON, a partir de zero. Ajuste a margem de cada lado com `--contexto-ms 2000`.
+
+## Privacidade antes da montagem
+
+No macOS com Swift e AVFoundation, selecione na prévia uma região de alto contraste com pelo menos 30 pixels de largura. Em `work/_technical/privacy.json`, registre o tempo original em milissegundos e as coordenadas em pixels nativos da **tela já recortada**, antes da escala de saída. Inclua uma referência para cada posição horizontal, tamanho ou tema. Omita o conteúdo privado.
+
+```json
+{"regions":[{"ms":15000,"x":120,"y":48,"w":220,"h":24}]}
+```
+
+```sh
+work=projects/tutorial/work
+python3 editor.py privacidade "$work" --referencias "$work/_technical/privacy.json"
+```
+
+A opção também funciona em `check_plan.py` da skill. Complete as decisões e a composição primeiro. O editor abre ou cria a prévia local, procura os padrões ao longo da vertical nos quadros mantidos com tela visível, inclusive com câmera lateral, e confere as máscaras ativas. Pontos expostos, padrões ausentes e leituras incompletas retornam código de erro. A verificação requer pixels quadrados, recorte par e a mesma proporção da saída. Inspecione os alertas e quadros vizinhos. Campos desconhecidos, deslocamentos horizontais, mudanças de escala e diferenças entre prévia e saída podem passar despercebidos. Confira também a fala, as legendas e o MP4 final.
+
 ## Revisar o plano
 
 1. Abra `projects/tutorial/work/plano.md`. A tabela mostra os intervalos candidatos, a duração de cada um, a remoção selecionada, o motivo, a confiança e o risco para a continuidade. Inicialmente todas as decisões estão pendentes.

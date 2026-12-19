@@ -51,6 +51,27 @@ python3 editor.py revisar projects/tutorial/work/assemblies/REVISION_CODE
 
 The player binds to a private loopback URL until Ctrl+C. Use `--sem-navegador` to print the URL without opening it. A work folder plays the original timeline with word timestamps. For incompatible sources or multiple audio tracks the player prepares a local MP4 under `_technical/` using the selected narration. Treat this preview and its transcript as sensitive. An assembly or delivery folder plays its MP4 with reviewed cues and post-cut markers. Notes go to `review-notes.json` in the reviewed folder. The player can download proposed decisions as JSON or explicitly save validated changes to the working `decisoes.json`. Saving requires matching decisions and leaves the approved record intact. Generate and present a new plan for approval after changes.
 
+### Speech recovery and review windows
+
+New analyses keep the raw first pass in `_technical/words-initial.json`. Long gaps, markers and stretched words with non-silent audio trigger local retries. Use `analisar ... --vocabulario "Antigravity CLI, GitHub"` for public terms or `--sem-recuperacao` for one pass. Check every interval in `_technical/recovery.json` against the audio. A `proposta` has been incorporated into the draft. A `revisar` or `falha` keeps the original for manual correction. Existing projects are untouched.
+
+Play the whole recording first. Press N to take notes. In **Decisões**, replay overlapping checks together or use **Ouvir junção** to simulate one cut on the source. Browser seeking is approximate. Verify actual splices on the montage. Focus a decision and press C or P, then enter the reason and save. Use `revisar projects/tutorial/work --listar-janelas` for JSON timing totals and zero-based decision indices. Set the margin on each side with `--contexto-ms 2000`.
+
+### Visual privacy check
+
+On macOS with Swift and AVFoundation, select a high-contrast field at least 30 pixels wide from the local source preview. Store only coordinates in `work/_technical/privacy.json`. Use source milliseconds and native pixels relative to the **cropped screen**, before output scaling. Include each horizontal position, size or theme separately.
+
+```json
+{"regions":[{"ms":15000,"x":120,"y":48,"w":220,"h":24}]}
+```
+
+```sh
+work=projects/tutorial/work
+python3 editor.py privacidade "$work" --referencias "$work/_technical/privacy.json"
+```
+
+The same flag works with the skill's `check_plan.py`. Complete the decisions and composition first. The check uses the local player preview and may create it. It searches vertically on kept screen frames, including picture-in-picture, and checks mask positions and times. Uncovered samples, missing references and incomplete scans return a nonzero exit code. Supported geometry requires square pixels, an even crop and matching crop/output aspect ratios. Inspect alerts and nearby frames manually. Unknown fields, horizontal motion, changes in scale and differences between preview and output can escape detection. Always review speech, subtitles and the rendered MP4.
+
 ## Reviewing the Edit Plan
 
 1. Open `projects/tutorial/work/plano.md`. The table lists candidate intervals, durations, proposed removals, reasons, confidence levels, and continuity risks. All decisions start as pending.

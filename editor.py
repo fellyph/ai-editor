@@ -19,6 +19,8 @@ from editing.paths import ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, techn
 from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relatorio, revisao,
                           revisao_projeto, validar)
 from editing.quality import comparar_video, dimensoes, extrair_quadros, relatorio_qc
+from editing.privacy import ErroPrivacidade, conferir, resumo
+from editing.recovery import recuperar
 from editing.review import revisar
 from editing.storyboard import storyboard
 from editing.sound import misturar, preparar_sons
@@ -71,6 +73,13 @@ def preparar(args):
         tecnico.mkdir(parents=True)
         palavras = transcrever(fonte, audio, tecnico, modelo, args.idioma, args.cpu)
         pausas = detectar_pausas(fonte, audio, minimo/1000, args.limiar_db, duracao)
+        if not args.sem_recuperacao:
+            palavras, tentativas = recuperar(tecnico, palavras, pausas, duracao, modelo,
+                                              args.idioma, args.cpu, args.vocabulario)
+            if tentativas:
+                total = sum(x["estado"] == "proposta" for x in tentativas)
+                print(f"Recuperação · {total}/{len(tentativas)} blocos com proposta. "
+                      "Confira todos os intervalos de recovery.json no áudio.")
         itens = candidatos(pausas, palavras, respiro, duracao)
         salvar(tecnico/"fonte.json", meta)
         salvar(tecnico/"transcricao.json", palavras)
@@ -89,6 +98,20 @@ def preparar(args):
         print(f"A transcrição exige correção antes da montagem: {exc}")
     if not palavras:
         print("Nenhuma fala reconhecida. Conferir a faixa selecionada antes de aprovar.")
+
+
+def privacidade(args):
+    try:
+        meta, palavras, itens = carregar(args.pasta)
+        comp = carregar_composicao(args.pasta, meta["duracao_ms"])
+        resultado = conferir(args.pasta, meta, palavras, itens, comp, args.referencias)
+    except ErroPrivacidade as exc:
+        sys.exit(str(exc))
+    except (ValueError, KeyError, OSError, TypeError, AttributeError):
+        sys.exit("Verificação inconclusiva. Confira o plano, as referências, a prévia e o Swift local.")
+    print("\n".join(resumo(resultado)))
+    if resultado["ausentes"] or resultado["alerts"]:
+        sys.exit(1)
 
 
 def plano(args):
@@ -398,6 +421,8 @@ def main():
     p.add_argument("--modelo", type=Path, default=RAIZ/"models"/"ggml-base.bin")
     p.add_argument("--idioma", default="pt")
     p.add_argument("--cpu", action="store_true", help="desativar GPU no whisper-cli")
+    p.add_argument("--sem-recuperacao", action="store_true", help="usar só a primeira transcrição")
+    p.add_argument("--vocabulario", default="", help="termos públicos para orientar a recuperação")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")
     p.set_defaults(func=preparar)
@@ -451,10 +476,16 @@ def main():
                    help="exigir pixels e tempos de apresentação idênticos aos de outro MP4")
     p.add_argument("--overlays", type=Path)
     p.set_defaults(func=qualidade)
+    p = sub.add_parser("privacidade", help="conferir referências visuais antes de montar (macOS)")
+    p.add_argument("pasta", type=Path)
+    p.add_argument("--referencias", required=True, type=Path)
+    p.set_defaults(func=privacidade)
     p = sub.add_parser("revisar", help="revisar vídeo, texto, decisões e notas no navegador local")
     p.add_argument("pasta", type=Path)
     p.add_argument("--porta", type=int, default=0)
     p.add_argument("--sem-navegador", action="store_true")
+    p.add_argument("--contexto-ms", type=int, default=2000, help="margem de cada lado da decisão")
+    p.add_argument("--listar-janelas", action="store_true", help="listar tempos e índices em JSON sem abrir o vídeo")
     p.set_defaults(func=revisar)
     p = sub.add_parser("versoes", help="listar revisões de vídeo e sugerir limpeza de disco")
     p.add_argument("pasta", type=Path, help="diretório assemblies da gravação")

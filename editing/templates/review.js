@@ -2,6 +2,47 @@ const $ = selector => document.querySelector(selector);
 const player = $('#player'), statusText = $('#status'), changes = new Map();
 const stamp = ms => new Date(ms).toISOString().slice(ms >= 3600000 ? 11 : 14,23);
 let state, active, noteTime;
+let windowEnd, skip, frame, playback;
+function cancelWindow(){
+  cancelAnimationFrame(frame);
+  windowEnd=undefined;
+  playback=undefined;
+  skip=undefined;
+  $('#continuous').hidden=true;
+}
+function checkWindow(){
+  cancelAnimationFrame(frame);
+  if(windowEnd===undefined || player.seeking) return;
+  if(skip && player.currentTime>=skip.start){
+    if(player.currentTime<skip.end) player.currentTime=skip.end;
+    skip=undefined;
+  }
+  if(player.currentTime>=windowEnd){
+    player.pause();
+    cancelWindow();
+  } else if(!player.paused) frame=requestAnimationFrame(checkWindow);
+}
+function seek(ms){
+  cancelWindow();
+  player.currentTime=ms/1000;
+}
+function playWindow(w, splice){
+  seek(w.inicio_ms);
+  windowEnd=w.fim_ms/1000;
+  skip=splice;
+  $('#continuous').hidden=false;
+  const request=player.play();
+  playback=request;
+  request.then(checkWindow).catch(e=>{
+    if(playback!==request) return;
+    cancelWindow();
+    warn(e);
+  });
+}
+$('#continuous').onclick=cancelWindow;
+player.onplaying=checkWindow;
+player.onseeked=checkWindow;
+player.onended=cancelWindow;
 function add(parent, tag, text = '') {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -13,7 +54,7 @@ function jump(parent, ms, label) {
   button.className = 'jump';
   add(button,'time',stamp(ms));
   add(button,'span',label);
-  button.onclick = () => { player.currentTime = ms/1000; };
+  button.onclick = () => seek(ms);
   return button;
 }
 function marker(ms, label, fx=false) {
@@ -22,12 +63,14 @@ function marker(ms, label, fx=false) {
   el.setAttribute('aria-label',el.title);
   if (fx) el.className='fx';
   el.style.left = Math.min(100, ms/10/player.duration)+'%';
-  el.onclick = () => { player.currentTime = ms/1000; };
+  el.onclick = () => seek(ms);
 }
 function markers(){
   if (!state || !player.duration) return;
   $('#marks').replaceChildren();
-  state.itens.forEach((x,i) => { if(x.decisao==='cortar') marker(state.tempos[i],x.tipo); });
+  state.itens.forEach((x,i) => {
+    if(x.decisao==='cortar' || x.decisao==='pendente') marker(state.tempos[i],x.tipo);
+  });
   state.efeitos.forEach(([ms,label]) => marker(ms,label,true));
 }
 function notes(){
@@ -41,11 +84,39 @@ function draw(){
   for(const [ms,label] of state.efeitos) jump($('#fx'),ms,label);
   if(!state.efeitos.length) add($('#fx'),'p','Nenhum efeito planejado.');
   $('#save').disabled = !state.editavel;
-  state.itens.forEach((x,i) => {
-    const card = add($('#cuts'),'article');
-    jump(card,state.tempos[i],x.tipo+' · '+x.decisao);
+  if(state.recuperacao.length){
+    const details=add($('#cuts'),'details');
+    const pending=state.recuperacao.filter(r=>r.estado!=='proposta').length;
+    add(details,'summary','Transcrição inicial · '+state.recuperacao.length+' tentativas, '+pending+' sem proposta');
+    add(details,'small','Confira todos os trechos no áudio. Este histórico permanece após a correção.');
+    for(const r of state.recuperacao){
+      const btn=add(details,'button','▶ '+stamp(r.inicio_ms)+' – '+stamp(r.fim_ms)+' · '+r.estado);
+      btn.onclick=()=>playWindow({inicio_ms:Math.max(0,r.inicio_ms-state.contexto_ms),
+                                 fim_ms:r.fim_ms+state.contexto_ms});
+    }
+  }
+  add($('#cuts'),'p',state.itens.length+' decisões em '+state.janelas.length+' trechos · '+stamp(state.agrupado_ms)+' de reprodução');
+  add($('#cuts'),'small','N para anotar. Com uma decisão em foco, C para cortar ou P para preservar. A junção na fonte simula apenas esse corte.');
+  for(const w of state.janelas){
+    const group=add($('#cuts'),'div');
+    const button=add(group,'button','▶ Ouvir '+stamp(w.inicio_ms)+' – '+stamp(w.fim_ms));
+    button.className='primary';
+    button.onclick=()=>playWindow(w);
+    for(const i of w.ids) decision(group,i);
+  }
+  function decision(group,i){
+    const x=state.itens[i];
+    const card = add(group,'article');
+    jump(card,state.tempos[i],'#'+(i+1)+' · '+x.tipo+' · '+x.decisao);
     add(card,'small',stamp(x.inicio_ms)+' – '+stamp(x.fim_ms)+' na fonte · '+x.motivo);
     if(x.tipo==='atenuação') return;
+    if(!state.montada || x.decisao==='cortar'){
+      const splice=add(card,'button','Ouvir junção');
+      splice.onclick=()=>playWindow({
+        inicio_ms:Math.max(0,state.tempos[i]-state.contexto_ms),
+        fim_ms:(state.montada ? state.tempos[i] : x.fim_ms)+state.contexto_ms
+      },state.montada ? undefined : {start:x.inicio_ms/1000,end:x.fim_ms/1000});
+    }
     const select=add(card,'select'), input=add(card,'input');
     select.setAttribute('aria-label','Decisão '+(i+1));
     for (const value of ['pendente','cortar','preservar']) {
@@ -57,12 +128,23 @@ function draw(){
     input.placeholder='Justificativa';
     input.setAttribute('aria-label','Justificativa '+(i+1));
     select.onchange=() => {input.value=select.value===x.decisao ? x.justificativa : ''; update();};
+    card.onkeydown=e=>{
+      if(e.target===input || e.altKey || e.ctrlKey || e.metaKey) return;
+      const choice={c:'cortar',p:'preservar'}[e.key.toLowerCase()];
+      if(!choice) return;
+      e.preventDefault();
+      if(select.value!==choice){
+        select.value=choice;
+        select.onchange();
+      }
+      input.focus();
+    };
     function update(){
       if(select.value===x.decisao && input.value===x.justificativa) changes.delete(i);
       else changes.set(i,{id:i,decisao:select.value,justificativa:input.value});
     }
     input.oninput=update;
-  });
+  }
   notes();
   markers();
   sync();
@@ -99,7 +181,17 @@ for(const btn of document.querySelectorAll('nav button')) btn.onclick=()=>{
   sync();
 };
 player.onloadedmetadata=markers;
-player.ontimeupdate=sync;
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input,textarea')) return;
+  if(e.key.toLowerCase()==='n'){
+    e.preventDefault();
+    $('#note').focus();
+  }
+});
+player.ontimeupdate=()=>{
+  if(player.currentTime>=windowEnd) checkWindow();
+  sync();
+};
 $('#note').onfocus=()=>player.pause();
 $('#note').oninput=()=>{
   if ($('#note').value) noteTime ??= Math.round(player.currentTime*1000);
