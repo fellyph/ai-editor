@@ -44,8 +44,34 @@ def _previa(meta, tecnico):
     return destino
 
 
+def janelas_revisao(itens, mantidos, contexto_ms=2000):
+    """Projeta também cortes de duração zero no relógio da montagem."""
+    if type(contexto_ms) is not int or contexto_ms <= 0:
+        raise ValueError("O contexto deve ser positivo em milissegundos.")
+
+    def projetar(ms):
+        return sum(max(0, min(b, ms)-a) for a, b in mantidos)
+
+    duracao = sum(b-a for a, b in mantidos)
+    tempos = [projetar(x["inicio_ms"]) for x in itens]
+    intervalos = sorted((max(0, tempos[i]-contexto_ms),
+                         min(duracao, projetar(x["fim_ms"])+contexto_ms), i)
+                        for i, x in enumerate(itens))
+    janelas = []
+    for a, b, i in intervalos:
+        if janelas and a <= janelas[-1]["fim_ms"]:
+            janela = janelas[-1]
+            janela["fim_ms"] = max(b, janela["fim_ms"])
+            janela["ids"].append(i)
+        else:
+            janelas.append(dict(inicio_ms=a, fim_ms=b, ids=[i]))
+    return dict(tempos=tempos, janelas=janelas, contexto_ms=contexto_ms,
+                individual_ms=sum(b-a for a, b, _ in intervalos),
+                agrupado_ms=sum(j["fim_ms"]-j["inicio_ms"] for j in janelas))
+
+
 class Revisao:
-    def __init__(self, path):
+    def __init__(self, path, contexto_ms=2000, *, listar=False):
         pasta = path if path.is_dir() else path.parent
         self.notas = pasta/"review-notes.json"
         if (pasta/"final.mp4").exists() and pasta.parent.name in ("deliveries", "entregas"):
@@ -61,20 +87,25 @@ class Revisao:
         self.decisoes = work/"decisoes.json"
         self.tecnico = technical_dir(work)
         efeitos = []
+        recuperacao = []
         if montada:
             reg = ler(montagem/"registro.json")
-            if pasta == montagem and assinatura(self.video) != reg["sha256_montagem"]:
+            if not listar and pasta == montagem and assinatura(self.video) != reg["sha256_montagem"]:
                 raise ValueError("Montagem alterada.")
             self.itens = reg["decisoes"]
             mantidos = reg["mantidos"]
             cues = reg["legendas"]
             self.duracao = sum(b-a for a, b in mantidos)
-            spec = carregar_beats(montagem, reg, pasta/"overlays.json" if (pasta/"overlays.json").exists() else None)
+            overlays = pasta/"overlays.json"
+            spec = None if listar else carregar_beats(montagem, reg, overlays if overlays.exists() else None)
             if spec:
                 efeitos = [[round(x["start"]*1000), x["type"]] for x in spec["overlays"]]
         else:
             meta = ler(self.tecnico/"fonte.json")
-            self.video = _previa(meta, self.tecnico)
+            if not listar:
+                self.video = _previa(meta, self.tecnico)
+                if (self.tecnico/"recovery.json").is_file():
+                    recuperacao = ler(self.tecnico/"recovery.json")
             self.itens = ler(self.decisoes)
             self.duracao = meta["duracao_ms"]
             mantidos = [(0, self.duracao)]
@@ -82,8 +113,7 @@ class Revisao:
 
         self.editavel = self.decisoes.is_file() and ler(self.decisoes) == self.itens
         self.dados = dict(cues=cues, efeitos=efeitos, montada=montada, editavel=self.editavel,
-                          tempos=[sum(max(0, min(b, x["inicio_ms"])-a) for a,b in mantidos)
-                                  for x in self.itens])
+                          recuperacao=recuperacao, **janelas_revisao(self.itens, mantidos, contexto_ms))
         self.lock = threading.Lock()
 
     def estado(self):
@@ -206,7 +236,12 @@ def servidor(rev, porta=0):
 
 
 def revisar(args):
-    http, url = servidor(Revisao(args.pasta), args.porta)
+    rev = Revisao(args.pasta, args.contexto_ms, listar=args.listar_janelas)
+    if args.listar_janelas:
+        campos = ("janelas", "contexto_ms", "individual_ms", "agrupado_ms", "montada")
+        print(json.dumps({k: rev.dados[k] for k in campos}))
+        return
+    http, url = servidor(rev, args.porta)
     with http:
         print(f"{url}\nCtrl+C para encerrar.", flush=True)
         if not args.sem_navegador:

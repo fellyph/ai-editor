@@ -76,3 +76,21 @@ For a visual regression test, use `python3 editor.py qualidade "$montagem" "$fin
 A subtitle reflow changed a line break in both sidecars and produced a complete new MP4 in a disposable copy of the project. Each trial started from the same verified 4K picture. The command checked the SHA-256 of every video packet and compared timestamps before publishing. The first implementation took 20.313 s median (19.073–23.341 s, five runs). An identical request, timed separately, verified and returned the existing file in 4.084 s median (4.043–5.113 s, five runs). An identical request creates no new output.
 
 With parallel audio measurement the same full-length reflow took **15.237 s median** (15.152–15.918 s, five successful runs). That is roughly **16×** faster than the observed 243.442 s fresh encode. It applies to a revision with unchanged pictures. A change to any camera, framing, privacy masking, overlay graphics or timing invalidates video reuse. The two reflow implementations were tested in successive batches. The 16× ratio compares a five-run median to a single fresh encode.
+
+## Remote agent tutorial · pre-assembly checks
+
+The 24 min 17.9 s source used the Educational profile, audio track 0, −43 dB, Portuguese, ggml-base and Whisper's default Metal accelerator. These measurements cover analysis and review preparation. They exclude human decisions and rendering.
+
+| Operation | Wall seconds | Result |
+|---|---:|---|
+| Single-pass analysis at a8847f5 | 26.688, 28.246 | No recognized speech after 17:35.820 |
+| Separate retry of all 68 historical blocks on the existing WAV | 36.049, 35.185 | Same model and project vocabulary |
+| New analysis including selective retry | 40.604, 38.085 | 23 attempts, 16 proposals, 7 retained for manual review |
+| Visual check of first plan | 21.558, 21.746 | Four known exposed frames flagged |
+| Visual check of corrected plan | 21.469, 22.764 | All 11 references matched, no alerts |
+
+The sum of the mean single-pass and full retry times was 63.08 s. The new mean was 39.34 s, saving 23.74 s (37.6%) when a full retry would otherwise be needed. It added 11.88 s over the incomplete single pass. Both baseline transcripts matched the saved first passes byte for byte. Using the edited transcript as a proxy reference, word error rates were 40.40% for the first pass, 27.34% for all blocks and 24.07% for the selective workflow. This comparison excludes the first 10 seconds, normalizes case and punctuation and omits bracketed markers. The reference contains editorial changes.
+
+The visual check used the existing local preview, native cropped coordinates and 11 manually identified regions. Runs included reference extraction, compilation and scanning. The checker inspected 28,771 visible screen frames from 43,735 decoded frames. The first plan triggered alerts at source milliseconds 863033, 1340033, 1340067 and 1340100. Detecting these before assembly could avoid another export. Neither the manual reference selection nor a repeat export was timed.
+
+With 2 s on each side, the 234 historical candidates formed 80 windows covering every padded interval. At 1× the sum decreased from 1518.700 to 936.658 seconds. The fresh candidates also formed 80 windows, decreasing from 1488.760 to 944.581 seconds. These are potential replay savings. Keep the continuous first review. Twenty-six of the 93 approved cuts were outside the padded historical suggestions.

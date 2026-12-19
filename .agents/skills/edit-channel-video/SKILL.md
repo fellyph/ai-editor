@@ -25,7 +25,11 @@ python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Edu
 
 `analisar` creates a **new** directory. Resume an existing analysis in place. Choose `Educational`, `Dynamic` or `Reels` for the requested pacing. For multiple audio tracks specify `--audio N` using the zero-based **audio** index. Language defaults to `pt`, with `--idioma en` or `--idioma auto` available. Use the original screen narration throughout, including camera shots. Reserve the 16 kHz WAV for transcription. The camera audio is for sync only.
 
+Check the start, middle and end against audio immediately. For new analyses, add public project terms with `--vocabulario "Antigravity CLI, GitHub"`. Keep `_technical/words-initial.json` local. Inspect every interval in `_technical/recovery.json` and both boundaries. The editor retries long markers, gaps and stretched words with non-silent audio. Verify proposed words in `transcricao.json` and resolve failed or uncertain intervals manually. Check real music, typing and quiet on-screen actions. Use `--sem-recuperacao` for a single-pass baseline. Never overwrite manual decisions or an approved transcript with a fresh analysis.
+
 Run `python3 editor.py revisar "$work"` for local playback, synchronized words, timestamped notes and cut toggles. Reopen with `"$montage"` or a delivery directory for post-cut timing. A save changes only working decisions. Re-run the checks and approval flow after every change. Notes stay local and must omit private values. Whisper uses GPU acceleration when available and retries on CPU. Use `--cpu` to force CPU transcription.
+
+First watch and listen continuously with markers, including material outside suggestions. Press N to take a timestamped note. In Decisões use grouped windows for follow-up checks. Each candidate keeps its own index, decision and rationale. Use C or P with a decision focused, then enter its justification. Use Ouvir junção to preview a single splice and check it again on the rendered montage. `revisar "$work" --listar-janelas` prints only timing and indices. The default `--contexto-ms 2000` applies on each side.
 
 Before proposing cuts, listen across both boundaries of each candidate and watch the corresponding screen interval. Compare speech, transcript and visible actions. If the media cannot be checked, identify the unverified intervals and leave decisions open.
 
@@ -56,7 +60,15 @@ python3 .agents/skills/edit-channel-video/scripts/check_plan.py "$work"
 python3 editor.py plano "$work"
 ```
 
-The read-only helper checks for unfinished decisions, out-of-bounds screen crops and masks. It cannot confirm visual coverage. It maps cut and blur times without printing speech. `plano` alone accepts pending decisions and regenerates `plano.md`. Keep supplemental review notes separately in `work/` and associate them with the printed revision.
+The default helper checks decisions and geometry and maps cut and blur times without printing speech. Before presenting the plan, inspect moving private fields through scrolls, reloads, terminal and app switches. For known patterns use the [local reference format](../../../README.md#visual-privacy-check) on macOS and run the visual check after each mask or timeline change.
+
+```sh
+python3 .agents/skills/edit-channel-video/scripts/check_plan.py "$work" --referencias "$work/_technical/privacy.json"
+```
+
+Check flagged source frames and neighboring frames, adjust masks and rerun. Missing matches, incomplete scans or unsupported layouts require manual inspection. Report only times and categories. A clear scan covers only supplied patterns at the sampled horizontal position and scale. Still check the whole screen and narration, inspect the rendered MP4 and retain independent review.
+
+`plano` alone accepts pending decisions and regenerates `plano.md`. Keep supplemental review notes separately in `work/` and associate them with the printed revision.
 
 Present the updated plan with the revision code, original and estimated durations, percentage reduction, source cut ranges, time removed, resulting splice times, adjacent safe words, reasons, confidence and continuity impact. Include retained pause reasons, framing choices and sanitized privacy findings. Flag unresolved checks.
 

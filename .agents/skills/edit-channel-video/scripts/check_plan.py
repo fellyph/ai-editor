@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT))
 from editor import carregar, carregar_composicao
 from editing.framing import mapear_intervalo
 from editing.plan import tempo, validar
+from editing.privacy import conferir, resumo
 
 
 class PlanIssue(ValueError):
@@ -21,7 +22,7 @@ def check_bounds(rect, width, height, field):
         raise PlanIssue(f"{field} extends outside {width} × {height}.")
 
 
-def review(work):
+def review(work, referencias=None):
     meta, words, decisions = carregar(work)
     incomplete = [str(i) for i, item in enumerate(decisions)
                   if item.get("decisao") == "pendente" or not item.get("justificativa", "").strip()]
@@ -47,15 +48,21 @@ def review(work):
             intervals = mapear_intervalo(mask["start_ms"], mask["end_ms"], kept)
             times = ", ".join(f"{tempo(a)}–{tempo(b)}" for a, b in intervals)
             rows.append(f"blurs[{i}] → {times or 'removed by cuts'}")
+    if referencias is not None:
+        result = conferir(work, meta, words, decisions, comp, referencias)
+        rows.extend(resumo(result))
+        if result["alerts"] or result["ausentes"]:
+            raise PlanIssue("\n".join(resumo(result)))
     return rows
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
+    parser.add_argument("--referencias", type=Path, help="Local visual references for macOS")
     args = parser.parse_args()
     try:
-        rows = review(args.work)
+        rows = review(args.work, args.referencias)
     except PlanIssue as error:
         parser.error(str(error))
     except (ValueError, KeyError, OSError, TypeError, AttributeError):

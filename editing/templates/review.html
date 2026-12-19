@@ -25,6 +25,10 @@ nav .active{border-color:var(--mint)}
 .jump{display:flex;align-items:baseline;gap:12px;width:100%;overflow-wrap:anywhere}
 .panel{position:relative;max-height:64vh;overflow:auto;margin-top:8px;scrollbar-color:#44505c transparent}
 #cuts article{padding:10px 0;border-bottom:1px solid var(--line)}
+#cuts>div{margin:18px 0}
+#cuts summary{cursor:pointer;color:var(--mint)}
+#cuts details button{display:block;margin:4px 0;white-space:normal}
+#cuts .primary:hover{color:var(--mint)}
 #cuts small{display:block;margin:4px 12px 10px}
 #cuts input{margin-top:8px}
 #marks{position:relative;height:28px;margin:0 6px}
@@ -41,6 +45,7 @@ form{margin-top:8px}
 <main>
 <section>
 <video id="player" src="video" controls playsinline preload="metadata"></video>
+<button id="continuous" hidden>Continuar além do trecho</button>
 <div id="marks" aria-label="Cortes e efeitos"></div>
 <form><output id="clock">00:00.000</output><input id="note" required maxlength="2000" placeholder="O que precisa mudar neste ponto?" aria-label="Nota"><button class="primary">Deixar nota</button></form>
 <p id="status" role="status"></p>
