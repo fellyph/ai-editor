@@ -6,7 +6,7 @@ import tempfile
 
 from .beats import carregar_beats
 from .media import assinatura, ff, ler
-from .motion import _zoom, dados_video, grafo_camada, hyperframes
+from .motion import _zoom, dados_video, grade_efeitos, grafo_camada, hyperframes
 from .overlays import gerar_composicao_html
 from .plan import revisao, tempo
 
@@ -18,7 +18,8 @@ def storyboard(args):
     if assinatura(video) != reg["sha256_montagem"]:
         raise ValueError("A montagem de referência mudou.")
     spec = carregar_beats(pasta, reg, args.overlays, obrigatorio=True)
-    ref = dados_video(video)
+    media = dados_video(video)
+    ref = grade_efeitos(media, spec)
     w, h = ref["width"], ref["height"]
     fps = Fraction(ref["avg_frame_rate"])
     total = sum(round(x["duration"]*fps) for x in spec["overlays"])
@@ -36,7 +37,9 @@ def storyboard(args):
             filtro = "null"
             if item.get("zoom"):
                 # Mesmo ponto da rampa da composição final no quadro isolado.
-                filtro = _zoom(item["zoom"], -meio, n-meio, fps, w, h)
+                escala, x, y = item["zoom"]
+                vw, vh = media["width"], media["height"]
+                filtro = _zoom([escala, x*vw/w, y*vh/h], -meio, n-meio, fps, vw, vh)
             capturas.append((t, filtro))
             fundos.append(f'<img class="clip" src="{i}.png" data-start="{item["start"]}" '
                           f'data-duration="{item["duration"]}" data-track-index="0" '

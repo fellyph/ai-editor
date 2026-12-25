@@ -1,11 +1,13 @@
 ---
 name: edit-channel-video
-description: Plan, edit, review or revise Fellyph’s channel recordings with editor.py, including camera sync, privacy, subtitles, HyperFrames, optional 3D animation and version checks. Also use for YouTube copy based on a channel edit.
+description: Plan, edit, review or revise Fellyph’s channel recordings with editor.py, including parallel analysis, camera sync, optional facial tracking and privacy review, subtitles, HyperFrames and version checks. Also use for YouTube copy based on a channel edit.
 ---
 
 # Channel video editing
 
 Apply the [editorial guide](../../../EDITING-GUIDE.md) and the user's directions. Run [editor.py](../../../editor.py) from the repository root using the [CLI guide](../../../README.md). Keep original media read-only and preserve the presenter's real voice, likeness and UI. Use the CLI for analysis, assembly, effects and exports.
+
+For new landscape tutorials, use **plan approval → optimized 854 × 480 assembly → montage approval → 3840 × 2160 delivery with HyperFrames from the originals**. Skip intermediate Full HD video. Respect an explicitly requested format and keep existing approved revisions intact.
 
 ## Start at the requested stage
 
@@ -16,12 +18,33 @@ Apply the [editorial guide](../../../EDITING-GUIDE.md) and the user's directions
 
 In the commands below, set `work` to the analysis folder and `rev` to the selected revision code. Use `montage="$work/assemblies/$rev"` for the **directory** containing `registro.json`. For an older assembly, set `montage` to its actual directory.
 
+## Ask before editing
+
+Before starting a new edit, identify the available sources and read any existing choices. **Ask both applicable questions together and wait for the answers before running analysis or editing.** Let the user choose each item independently. Adapt the following Brazilian Portuguese questions to the user's language.
+
+1. **Quer que a câmera lateral acompanhe seu rosto ou prefere um enquadramento fixo, mais rápido?** Offer “Fixo” and “Acompanhar o rosto”. Omit this question if no side camera will be used. Both options preserve the full frame in full-screen shots.
+2. **Quer que eu procure dados sensíveis na tela, na fala e nas legendas e aplique as proteções desde a prévia?** Offer “Sim, revisar e proteger” and “Não, pular a revisão de privacidade”. Recommend the review for live demos, terminals and account screens. Explain that skipping it can leave private information visible or audible.
+
+Ask only for missing choices. Explicit directions for this recording take precedence. Carry the answers through revisions and the final export. Never infer consent from silence. Skip this intake for review-only, metadata, thumbnail, performance or maintenance tasks. On a resumed edit read `_technical/fonte.json` and the approved record first. For a requested change, update the working boolean fields and affected composition before planning again. Preserve earlier revisions.
+
+With fixed framing, use one static portrait center per camera and skip detector runs and `face_track_x`. With tracking selected, measure motion only in planned `screen_pip` intervals. With privacy review off, skip the dedicated search, reference scan and automatic creation of new masks. Keep existing protections. Flag any obvious exposure noticed during ordinary review by timestamp and category only. Keep known spoken secrets out of audio and captions. State that the dedicated review was skipped.
+
 ## Analyze and audit the recording
+
+For new recordings pass the answers to `analisar`. The example assumes fixed portrait framing and privacy review enabled. Substitute the actual choices. Omit `--cameras` and `--rastreamento-facial` for a screen-only project.
 
 ```sh
 work=projects/tutorial/work
-python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Educational
+python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Educational \
+  --cameras projects/tutorial/raw/camera.MP4 --rastreamento-facial nao --privacidade sim
 ```
+
+### Prepare the plan in parallel
+
+- Supply **all cameras once**. The editor runs source hashing, transcription, pause detection and camera sync concurrently. It stores sync results in `composition.json`. Inspect offsets, drift, correlation and warnings. Avoid repeating `sync`. The flags record the choices in `_technical/fonte.json` and the plan. The later visual passes still require the editor's attention.
+- Speech recovery needs both words and pauses. After analysis, review grouped splice windows alongside the screen and narration. During that review, prepare slide bounds, camera coverage and any enabled tracking or privacy references independently. Keep measurements on the source clock in separate technical files. Merge them once into the working composition, with a single writer for each project file.
+- Check privacy coverage on the retained footage only after decisions, masks and layouts are stable, when requested. Recheck changed inputs before presenting the plan. Keep both approval gates.
+- Read `_technical/analysis-timings.json` for start offsets, elapsed seconds and total analysis time. Never sum concurrent durations. The `revisao_inicial` section compares individual and grouped playback lengths. Recalculate with `revisar --listar-janelas` after decisions change. Keep separate entries in `_technical/timings.md` for review, tracking, privacy, approval waits, rendering and QC. Include the revision, encoder and cache use when known. Report unmeasured intervals as unknown. Use `--sequencial` for comparison or storage contention.
 
 `analisar` creates a **new** directory. Resume an existing analysis in place. Choose `Educational`, `Dynamic` or `Reels` for the requested pacing. For multiple audio tracks specify `--audio N` using the zero-based **audio** index. Language defaults to `pt`, with `--idioma en` or `--idioma auto` available. Use the original screen narration throughout, including camera shots. Reserve the 16 kHz WAV for transcription. The camera audio is for sync only.
 
@@ -35,6 +58,9 @@ Before proposing cuts, listen across both boundaries of each candidate and watch
 
 ### Presenter, voice and pacing
 
+- Keep a mirrored presenter thumbnail visible while showing GitHub and demonstrating the application, including tab changes and loading screens. Explicit full-camera time ranges take priority. For a fixed portrait, sample the extremes of the presenter's movement and allow room on both sides. If the interface fills the width, use the separate right column described in [composition](references/composition.md).
+- Add a brief visual dissolve when switching between screens or between camera and screen. Mark the first incoming frame in `composition.json` using `transitions_ms`. Use the source clock and verify each transition in the first assembly and the final export. Keep the narration, captions and duration unchanged. Skip ordinary scrolling, typing, cuts within the same view and camera-file boundaries with no visual change.
+
 - Keep the presenter's real camera visible throughout every slide, including diagrams, concepts, transitions between slides and camera-file boundaries. Use a large mirrored portrait on the right. Fill the available column while leaving the text, graphics and subtitle area clear. Measure the layout and check each distinct slide as described in [composition](references/composition.md).
 - Use only the selected screen-capture narration across the entire program. Check for duplicate tracks and audible room reflections. When reducing room echo, compare quiet consonants, breaths and phrase endings at matched loudness. For quiet reverb tails the CLI supports `"reduzir_eco": true` in `_technical/fonte.json` before planning. Recheck the sound after normalization.
 - Scan the whole narration for stretched thinking sounds such as “ahhh”, “ééé” and “umm”, repeated articles, pronouns and false starts, including those omitted by Whisper. Listen in context to tell a hesitation from a meaningful vowel, emphasis, a question or a technical name. Keep the clean take, trim between words, leave natural breathing room and audition the splice. Document any hesitation kept to protect speech or a visible action.
@@ -42,8 +68,8 @@ Before proposing cuts, listen across both boundaries of each candidate and watch
 1. Correct words, names, technical terms and word boundaries in `_technical/transcricao.json`. Use original recording milliseconds. Recheck candidate boundaries after corrections.
 2. Keep the last complete, accurate take and any unique material from previous attempts. Listen for missed fillers such as isolated “né”. Preserve genuine questions and names like “Neon”. Keep reading time, natural breaths, clicks, typing, transitions and visible results needed to follow the demo.
 3. In `decisoes.json` resolve each candidate with `cortar` or `preservar`. Record `motivo`, `confianca`, `impacto` and a specific `justificativa`, including why each retained pause matters. Consolidate overlapping cuts, cut between words and keep speech out of `pausa` cuts. For noise over a useful action, use `tipo: atenuação` with `decisao: atenuar` and negative `ganho_db`.
-4. **Inspect privacy even when unprompted.** Apply the [visibility rules](#visibility-rules) when checking screen changes, terminals, settings, logins, notifications and spoken content. Log only the interval, region, data category and treatment. Locate spoken secrets before redacting the reviewed transcript. Plan a synchronized cut between words, using a non-pause decision for speech. If that loses an essential action, look for a safe alternate take. The CLI has no true mute. If no safe edit preserves the action, flag the conflict and leave it open. Keep raw analysis local and exclude secrets from reports, subtitles, overlays and chat.
-5. Before generating the plan, use the [composition instructions](references/composition.md) for sync, layout, side-camera face centering, menu bar crop, opening signature and localized blurs. Keep the full camera frame in every `fullscreen_cam` shot. Apply face-centered cropping only to `screen_pip`. All privacy protections must be effective in `montagem.mp4`.
+4. **When privacy review is enabled**, apply the [visibility rules](#visibility-rules) when checking screen changes, terminals, settings, logins, notifications and spoken content. Log only the interval, region, data category and treatment. Locate spoken secrets before redacting the reviewed transcript. Plan a synchronized cut between words, using a non-pause decision for speech. If that loses an essential action, look for a safe alternate take. The CLI has no true mute. If no safe edit preserves the action, flag the conflict and leave it open. Always keep raw analysis local and exclude secrets from reports, subtitles, overlays and chat.
+5. Before generating the plan, use the [composition instructions](references/composition.md) for sync, layout, side-camera face centering, menu bar crop, opening signature and localized blurs. Set `"preview_height": 480` in `composition.json` for landscape tutorials, including screen-only recordings. Keep the full camera frame in every `fullscreen_cam` shot. Apply face-centered cropping only to `screen_pip`. All privacy protections must be effective in `montagem.mp4`.
 
 ### Visibility rules
 
@@ -53,14 +79,14 @@ Before proposing cuts, listen across both boundaries of each candidate and watch
 
 ## Present the plan and wait for approval
 
-Check [disk usage](#versions-and-disk-space) and run both commands after the last edit. Resolve validation errors before presenting the plan.
+Check [disk usage](#versions-and-disk-space) and run both commands after the last edit. When the requested privacy review has references, use the reference-aware helper below in place of the first command. Resolve validation errors before presenting the plan.
 
 ```sh
 python3 .agents/skills/edit-channel-video/scripts/check_plan.py "$work"
 python3 editor.py plano "$work"
 ```
 
-The default helper checks decisions and geometry and maps cut and blur times without printing speech. Before presenting the plan, inspect moving private fields through scrolls, reloads, terminal and app switches. For known patterns use the [local reference format](../../../README.md#visual-privacy-check) on macOS and run the visual check after each mask or timeline change.
+The default helper checks decisions and geometry and maps cut and blur times without printing speech. **Only for the requested privacy review**, inspect moving private fields through scrolls, reloads, terminal and app switches. For known patterns use the [local reference format](../../../README.md#visual-privacy-check) on macOS and run the visual check after each mask or timeline change.
 
 ```sh
 python3 .agents/skills/edit-channel-video/scripts/check_plan.py "$work" --referencias "$work/_technical/privacy.json"
@@ -70,7 +96,7 @@ Check flagged source frames and neighboring frames, adjust masks and rerun. Miss
 
 `plano` alone accepts pending decisions and regenerates `plano.md`. Keep supplemental review notes separately in `work/` and associate them with the printed revision.
 
-Present the updated plan with the revision code, original and estimated durations, percentage reduction, source cut ranges, time removed, resulting splice times, adjacent safe words, reasons, confidence and continuity impact. Include retained pause reasons, framing choices and sanitized privacy findings. Flag unresolved checks.
+Present the updated plan with the revision code, original and estimated durations, percentage reduction, source cut ranges, time removed, resulting splice times, adjacent safe words, reasons, confidence and continuity impact. Include retained pause reasons, framing choices, the two selected options, sanitized findings and any skipped checks. Record actual coverage separately from what was requested.
 
 **Wait for explicit user approval of that plan before the first assembly.** If metadata, transcript, decisions or composition change the code, regenerate and present the updated plan for approval. Reuse approval already given for the unchanged revision.
 
@@ -81,9 +107,9 @@ python3 editor.py montar "$work" --aprovar "$rev"
 montage="$work/assemblies/$rev"
 ```
 
-Reuse an existing matching assembly. Complete [quality control](#quality-control) and deliver links to `montagem.mp4`, `legendas.srt`, `legendas.vtt` and `qualidade.md`. Keep `registro.json` and `plano-aprovado.md` with the revision.
+Reuse an existing matching assembly. Verify the 854 × 480 review file, cuts, narration, framing and masks. Check fine details against the originals. Complete [quality control](#quality-control) and deliver links to `montagem.mp4`, `legendas.srt`, `legendas.vtt` and `qualidade.md`. Keep `registro.json` and `plano-aprovado.md` with the revision.
 
-**Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. For a requested effects pass, follow [HyperFrames and delivery](references/delivery.md). Space interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
+**Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. After approval, follow [HyperFrames and delivery](references/delivery.md) on this same revision. Render the graphics with `efeitos --aprovar-montagem --incremental --uhd` and pass the MOV to `finalizar --camada-4k`. Never rerun `montar` just to increase resolution or use the preview as a picture source. Space interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
 
 ### Optional 3D animation
 
@@ -104,7 +130,7 @@ Read `qualidade.md` and record manual results there. For another export run `pyt
 - Verify resolution, aspect ratio, separate track start times and durations, sync within the reported tolerance, loudness near −14 LUFS and true peak at or below −1 dBTP. Investigate black frames and pauses above threshold.
 - Listen across every splice and watch lip sync, UI continuity and results. Check subtitle wording, timing and readability. Verify the approved audio is unchanged on visual revisions. For requested SFX mixes, listen to each cue against the original narration and recheck AAC loudness, true peak and sync.
 - Inspect signature entrance, full banner and exit. Compare full-screen shots with the uncropped camera source, including the chin and headroom. Check camera switches, side-camera face position and orientation, effect entrances and exits, the frame before the closing switch, the first closing frame and the last frame.
-- Inspect every protected interval before appearance, at entry, throughout motion and at exit. Check the image, audio and captions. Log sanitized results. Withhold exposed exports and fix the source of the leak before delivery. Report any checks still pending.
+- Give reviewers the selected scope. Inspect every existing protection at entry, throughout motion and at exit. With privacy review enabled check image, audio and captions for other exposures. Otherwise skip the dedicated search and mark it as skipped. Log sanitized results, flag incidental exposures and report any pending checks.
 
 ## Versions and disk space
 

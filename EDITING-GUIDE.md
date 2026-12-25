@@ -6,6 +6,8 @@ Produce clear, professional, dynamic, and natural videos that prioritize compreh
 
 Apply these rules to every project unless specific instructions override them.
 
+Before a new edit, ask together whether to track the face in the side portrait and whether to run a dedicated privacy review. Wait for any missing answers. Reuse the choices for the project. Omit the tracking question for projects without a side portrait. See [the intake questions](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing).
+
 ## 1. Transcription
 
 - Transcribe locally using `whisper.cpp`.
@@ -76,7 +78,7 @@ Alternate framings according to the content:
 - Full-screen interface capture for technical details and terminals.
 - Smooth zooms on the screen recording to emphasize interface details.
 
-On slides and demos with the presenter on the right, mirror the side camera horizontally so gaze points toward the content. Measure the face coordinates in each 4K segment to center the presenter in the portrait card. Keep interfaces, text and slides in their original orientation.
+On slides and demos with the presenter on the right, mirror the side camera horizontally so gaze points toward the content. With fixed framing, choose a static portrait center from representative frames. When tracking is requested, follow the face in the side portrait using native camera coordinates. Keep interfaces, text and slides in their original orientation.
 
 For every full-screen camera shot, show the entire recorded frame in its original orientation. Scale it proportionally to fit the output and add padding if the aspect ratios differ. Skip automatic zoom, cropping and face centering, including when the same camera also feeds a portrait card.
 
@@ -97,7 +99,9 @@ Inspect the screen recording before finalizing cuts.
 
 When demonstrating Antigravity on macOS, hide the macOS menu bar (including status icons and clock) while keeping app window controls visible.
 
-Proactively inspect recordings for sensitive data—personal emails, API keys, tokens, passwords, `.env` files, billing/account info, phone numbers, internal URLs, and personal notifications. Apply localized FFmpeg blur (`gblur`) starting in the very first assembly (`montagem.mp4`) with enough margin and tracking across scrolling or zooms, without covering controls or results needed to follow the demo. If sensitive data is also spoken aloud, cut or mute it and remove it from subtitles.
+When privacy review is selected, inspect recordings for personal emails, API keys, tokens, passwords, `.env` files, billing or account details, phone numbers, internal URLs and notifications. Apply localized FFmpeg blur (`gblur`) starting in the first assembly (`montagem.mp4`) with enough margin across scrolling or zooms. Keep essential controls and results visible.
+
+When skipped, omit the dedicated search, reference scan and automatic creation of new masks. Retain existing protections and report any incidental exposure by time and category only. Keep known spoken secrets out of the audio and subtitles. Record the scope in the plan and QC report.
 
 Preserve important clicks, relevant typing, action results, state changes, confirmation messages, and every step required to reproduce the workflow. Never use generative AI to alter real UI buttons, labels, or behavior.
 
@@ -128,14 +132,18 @@ Before cutting, present:
 - Start and end timestamps
 - Cut reason and removed duration
 - Confidence level and continuity impact
-- Sensitive-data findings (time range, data type, and blur/cut plan, without exposing raw secrets)
+- Selected framing and privacy options, skipped checks and any sensitive-data findings (time range, category and treatment only)
 - Original duration, estimated edited duration, and percentage reduction
 
 Wait for explicit approval before executing the first assembly.
 
+For landscape tutorials use a single 1920 × 1080 layout grid with `"preview_height": 480` in `composition.json`. Review the 854 × 480 first assembly with the approved cuts, framing, privacy masks, opening signature and subtitles. Check small details against the originals.
+
 ## 10. Animations and Effects
 
 Only after the first assembly is approved, add HyperFrames animations (titles, lower thirds, zooms, highlights, pointers, diagrams, explanatory cards, and motion graphics) synced to narration.
+
+Render the 4K graphics layer and combine it with the original screen and camera footage in a single 3840 × 2160 export. Keep the approved timing and narration. Skip intermediate Full HD video and recheck all masks at delivery resolution.
 
 Use Higgsfield MCP only when generative animation adds genuine value, and always request approval before spending credits.
 
@@ -151,7 +159,19 @@ Before delivering any version:
 - Check pauses above threshold and justify preserved pauses.
 - Measure LUFS and true peak.
 - Verify subtitle accuracy and detect unexpected black frames.
-- Verify layout/overlays and confirm all sensitive data stays blurred across entrance, scrolling, and exit and absent from audio/subtitles.
+- Verify layout, overlays and existing masks through motion. When privacy review is enabled check for other sensitive material in the image, audio and subtitles.
 - Confirm resolution and aspect ratio.
 
 Never modify or overwrite original source recordings.
+
+## 13. YouTube Thumbnails
+
+For standalone videos with one presenter, start with **a named tool, model or technology and a short headline**. This combination showed higher median click-through rates in the channel's 90-day review ending December 22, 2026, including among recent uploads. Use it as a starting point for testing.
+
+- Aim for **two to four words** in the main Brazilian Portuguese headline. Make one problem, benefit or choice concrete, as in “GPT-6 Astra • Limite esgotado” or “Astra ou Fable?”. Let the title supply the wider context. Keep an extra word when it makes the promise clearer.
+- Put the presenter's real photo on one side and the headline on the other. Use strong contrast and one visual cue, such as a low battery for an exhausted limit. For a comparison, show only the two subjects being compared. Use authentic logos and verify claims, numbers and UI against the reviewed edit.
+- Check the thumbnail at phone size with the video duration covering the bottom right. The subject and the main point should still be clear. Remove competing labels and any private details.
+- Preserve the established layout for lessons and interviews. For a lesson, emphasize what the viewer will do and keep the episode number secondary. Judge each format against comparable videos in its own series.
+- When proposing variants, keep the title fixed and change one element at a time. Test a specific headline against a general one, or a pointing pose against a neutral pose. Treat gestures, colors and face placement as design choices pending a controlled test.
+
+When reviewing results, compare median impressions CTR per video with group sizes and impression counts. Separate Search from Browse, recent uploads from older videos, and regular videos from Shorts and live streams. Check watch time and retention alongside CTR. Keep private Studio data in the project's ignored `work/_technical/` folder.

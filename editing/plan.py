@@ -59,8 +59,9 @@ def intervalo(registro, duracao, vazio=False):
 
 def validar(meta, palavras, itens, aprovar=False):
     duracao = meta["duracao_ms"]
-    if not isinstance(meta.get("reduzir_eco", False), bool):
-        raise ValueError("reduzir_eco deve ser um booleano.")
+    for campo in ("reduzir_eco", "rastreamento_facial", "privacidade"):
+        if campo in meta and not isinstance(meta[campo], bool):
+            raise ValueError(f"{campo} deve ser um booleano.")
     anterior = 0
     for p in palavras:
         a, b = intervalo(p, duracao)
@@ -104,16 +105,31 @@ def validar(meta, palavras, itens, aprovar=False):
     return cortes, mantidos
 
 
+def opcoes_edicao(meta):
+    """Registra o escopo solicitado sem afirmar que a revisão já ocorreu."""
+    opcoes = []
+    if "rastreamento_facial" in meta:
+        modo = "rastreamento facial solicitado" if meta["rastreamento_facial"] else "enquadramento fixo"
+        opcoes.append(f"Retrato lateral · {modo}.")
+    if "privacidade" in meta:
+        modo = "solicitada" if meta["privacidade"] else "dispensada pelo usuário"
+        opcoes.append(f"Revisão dedicada de privacidade · {modo}.")
+    return opcoes
+
+
 def relatorio(meta, itens, cortes, revisao):
     duracao = meta["duracao_ms"]
     removido = sum(b-a for a,b in cortes)
     linhas = ["# Plano de edição", "", f"Perfil {meta['perfil']} · revisão `{revisao}`",
               "", f"Original **{tempo(duracao)}** · após os cortes selecionados "
               f"**{tempo(duracao-removido)}** · redução **{100*removido/duracao:.2f}%**.",
-              "", "| Início | Fim | Candidato | Remoção selecionada | Decisão | Motivo | Confiança | Continuidade | Justificativa |",
-              "|---|---|---:|---:|---|---|---|---|---|"]
+              ""]
+    for opcao in opcoes_edicao(meta):
+        linhas.extend([opcao, ""])
     if meta.get("reduzir_eco") is True:
-        linhas[6:6] = ["Áudio da fonte com redução leve da reverberação entre frases.", ""]
+        linhas.extend(["Áudio da fonte com redução leve da reverberação entre frases.", ""])
+    linhas.extend(["| Início | Fim | Candidato | Remoção selecionada | Decisão | Motivo | Confiança | Continuidade | Justificativa |",
+                   "|---|---|---:|---:|---|---|---|---|---|"])
     for x in itens:
         a,b = x["inicio_ms"], x["fim_ms"]
         decisao = x["decisao"]

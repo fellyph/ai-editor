@@ -6,9 +6,9 @@ import tempfile
 import re
 from fractions import Fraction
 
-from .framing import mapear_intervalo
+from .framing import mapear_intervalo, tamanho_montagem, transicoes_em_quadros
 from .media import assinatura, detectar_pausas, executar, ff, ler, medir, salvar, sondar
-from .plan import PERFIS, revisao, tempo
+from .plan import PERFIS, opcoes_edicao, revisao, tempo
 
 
 def dimensoes(video):
@@ -71,7 +71,7 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
     if not math.isfinite(loud) or abs(loud+14) > .5 or pico > -1:
         problemas.append("Loudness ou true peak fora da meta ou sem medição finita.")
     dim_esperada = (
-        [composicao["output"]["width"], composicao["output"]["height"]]
+        list(tamanho_montagem(composicao))
         if composicao
         else list(meta["dimensoes"])
     )
@@ -109,7 +109,8 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
               f"- Diferença A/V · {abs(dv-da):.3f} s · diferença no início {deslocamento:.3f} s · tolerância {tolerancia:.3f} s.",
               f"- Duração planejada · {esperado:.3f} s.",
               f"- Áudio medido após codificação · {loud:.2f} LUFS · {pico:.2f} dBTP.",
-              f"- Legendas da montagem · {len(cues)} entradas.", "", "## Ocorrências técnicas", ""]
+              f"- Legendas da montagem · {len(cues)} entradas.",
+              *(f"- {opcao}" for opcao in opcoes_edicao(meta)), "", "## Ocorrências técnicas", ""]
     linhas += [f"- {p}" for p in problemas] or ["Nenhum desvio nas medições automáticas."]
     linhas += ["", "## Pausas na exportação", ""] + (descricao or ["Nenhuma acima do limite."])
     linhas += ["", "## Intervalos de imagem preta", ""]
@@ -126,9 +127,12 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
                "- [ ] Ouvir as emendas e confirmar que as palavras e respirações estão inteiras.",
                "- [ ] Verificar sincronia labial, continuidade, cliques, estados da interface e resultados.",
                "- [ ] Conferir texto, nomes próprios, termos técnicos, legibilidade e sincronismo das legendas.",
-               "- [ ] Verificar sobreposições e enquadramento na resolução de entrega.",
-               "- [ ] Confirmar que dados sensíveis (e-mails pessoais, chaves, tokens, notificações) estão desfocados na imagem e ausentes do áudio e das legendas.",
-               "- [ ] Resolver as ocorrências acima e registrar a decisão editorial."]
+               "- [ ] Verificar sobreposições e enquadramento na resolução de entrega."]
+    if meta.get("privacidade", True):
+        linhas.append("- [ ] Confirmar que dados sensíveis (e-mails pessoais, chaves, tokens, notificações) estão desfocados na imagem e ausentes do áudio e das legendas.")
+    else:
+        linhas.append("- [ ] Conferir as proteções já previstas e registrar exposições percebidas durante a revisão normal.")
+    linhas.append("- [ ] Resolver as ocorrências acima e registrar a decisão editorial.")
     return "\n".join(linhas)+"\n"
 
 
@@ -156,6 +160,11 @@ def amostras(reg, tempos, spec=None):
     marcar(0, "Início")
     marcar(len(tempos)-1, "Fim")
     comp = reg.get("composicao") or {}
+    if comp.get("transitions_ms"):
+        for i, (a, b) in enumerate(transicoes_em_quadros(comp, reg["mantidos"]), 1):
+            marcar(a-1, f"Transição {i} · antes")
+            marcar((a+b)//2, f"Transição {i} · meio")
+            marcar(b+1, f"Transição {i} · depois")
     sig = comp.get("signature") or {}
     if sig.get("enabled"):
         intervalo(0, sig["duration_s"]*1000, "Assinatura", True)

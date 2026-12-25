@@ -8,11 +8,16 @@ The full editorial guidelines live in [EDITING-GUIDE.md](EDITING-GUIDE.md), and 
 
 ## Getting Started with a Recording
 
-Open this folder in your coding agent and ask, for example: *"Analyze the video at `/path/tutorial.mov` with the Educational profile and present the cut plan."* To run directly from the terminal at the repository root:
+Before a new edit, the [channel skill](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) asks about side-portrait tracking and dedicated privacy review together. Answer independently for each project. For a screen-only project omit the camera and tracking options. This example selects fixed framing and a dedicated privacy review.
 
 ```sh
-python3 editor.py analisar "projects/tutorial/raw/screen.mkv" projects/tutorial/work --perfil Educational
+python3 editor.py analisar "projects/tutorial/raw/screen.mkv" projects/tutorial/work --perfil Educational \
+  --cameras projects/tutorial/raw/camera.MP4 --rastreamento-facial nao --privacidade sim
 ```
+
+The CLI records these optional choices (`sim` or `nao`) in `_technical/fonte.json` and the plan. The skill performs the selected visual work during composition. Fixed portraits use a static center. Skipping dedicated privacy review can leave sensitive information exposed. Existing protections stay in place.
+
+Source hashing, transcription, silence detection and camera sync run concurrently. Speech recovery waits for the transcript and pauses. Supply all cameras in one command. See `_technical/analysis-timings.json` for start offsets and elapsed times. Use `--sequencial` to compare performance or reduce disk contention. See [parallel plan preparation](BENCHMARKS.md#parallel-plan-preparation).
 
 Recommended project layout: keep untouched source recordings in `projects/<slug>/raw/` and point `editor.py` at `projects/<slug>/work/` (which holds `_technical/`, `decisoes.json`, optional `composition.json`, `plano.md`, and `assemblies/`). The final path argument to `analisar` must be a new folder. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
 
@@ -20,13 +25,15 @@ New revisions go to `work/assemblies/<revision>/` and final exports to `deliveri
 
 ### Multi-Camera Sync & Framing (`composition.json`)
 
-When recording separate 4K camera clips alongside the screen capture, align them against the reference narration track:
+If you already passed all cameras to `analisar`, review the saved alignment. For a separate sync pass use the following command with all camera paths.
 
 ```sh
 python3 editor.py sync projects/tutorial/work projects/tutorial/raw/P1160613.MP4
 ```
 
 This writes camera offsets, drift measurements, and correlation scores into `projects/tutorial/work/composition.json`. You can also configure `output` (`width`, `height`, `fps`), `screen_crop` (for hiding the macOS menu bar), `signature` (`assets/channel-signature-fellyph-cintra.mov`), multi-cam `segments` (`fullscreen_cam`, `screen_pip`, `fullscreen_screen`), and sensitive-data `blurs` in `composition.json`. When present, `plano`, `montar`, and `qualidade` validate and compile it automatically.
+
+New `sync` configurations for Educational and Dynamic use top-level `"preview_height": 480`. For screen-only tutorials add it to [the composition](.agents/skills/edit-channel-video/references/composition.md#configure-the-first-assembly) before plan approval. Keep `output` at 1920 × 1080 as a layout grid. `montar` projects portrait sizes and mask rectangles to 854 × 480 and stores the original grid in the revision. Crops and face coordinates stay in native pixels. Existing configurations without the field still render at their specified size. The CLI reports elapsed seconds on stderr and separates audio extraction from alignment in `sync`.
 
 `fullscreen_cam` preserves the full camera image without zoom or mirroring. The default `"framing": "fit"` scales it proportionally and adds padding if the aspect ratios differ. Only `screen_pip` uses the camera’s `face_center` coordinates to crop and mirror the portrait view.
 
@@ -38,7 +45,7 @@ This writes camera offsets, drift measurements, and correlation scores into `pro
 
 The default silence threshold is `-35 dB`. Adjust it with `--limiar-db -40` when analyzing a recording with a different noise floor. The detector splits the preserved breath across both ends of the pause.
 
-For a moving presenter, a camera can also include `"face_track_x": [[10000, 2020], [12000, 2200]]`. The portrait follows the horizontal position in camera pixels, interpolated on the original screen clock in milliseconds. Use increasing timestamps and verify the framing after cuts.
+With tracking selected, a camera can include `"face_track_x": [[10000, 2020], [12000, 2200]]`. The portrait follows the horizontal position in camera pixels, interpolated on the original screen clock in milliseconds. Use increasing timestamps and verify the framing after cuts. Explicit fixed framing ignores this trajectory.
 
 ### Acceleration and local review
 
@@ -58,6 +65,8 @@ New analyses keep the raw first pass in `_technical/words-initial.json`. Long ga
 Play the whole recording first. Press N to take notes. In **Decisões**, replay overlapping checks together or use **Ouvir junção** to simulate one cut on the source. Browser seeking is approximate. Verify actual splices on the montage. Focus a decision and press C or P, then enter the reason and save. Use `revisar projects/tutorial/work --listar-janelas` for JSON timing totals and zero-based decision indices. Set the margin on each side with `--contexto-ms 2000`.
 
 ### Visual privacy check
+
+Use this check for the requested privacy review. Otherwise skip the dedicated search and leave existing masks intact.
 
 On macOS with Swift and AVFoundation, select a high-contrast field at least 30 pixels wide from the local source preview. Store only coordinates in `work/_technical/privacy.json`. Use source milliseconds and native pixels relative to the **cropped screen**, before output scaling. Include each horizontal position, size or theme separately.
 
@@ -146,12 +155,13 @@ After the first assembly is approved, put `overlays.json` in its directory. See 
 ```sh
 montagem=projects/tutorial/work/assemblies/REVISION_CODE
 python3 editor.py storyboard "$montagem"
-python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental
-python3 editor.py finalizar "$montagem" "$visual"
+python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental --uhd
+# Set layer to the MOV path printed by efeitos.
+python3 editor.py finalizar "$montagem" "$layer" --camada-4k
 python3 editor.py qualidade "$montagem" "$final" --frames
 ```
 
-Inspect `storyboard.html` before rendering. Set `visual` to the printed MP4 and `final` to the delivered MP4. Pass `--overlays PATH` for a different spec. The CLI runs HyperFrames 0.9.107 via npx, or the executable specified by `HYPERFRAMES_BIN`. Keep compact beats ordered, within bounds and non-overlapping. Every MOV is checked for alpha, dimensions, fps and frame count, then reused by content hash. Moving a beat reuses its animation. A title change rerenders that clip and stream-copies the compact layer before recompositing. Reruns preserve existing hand-edited HTML. For a transparent layer alone add `--somente-camada`, or use `--uhd` for the 4K MOV consumed by `finalizar --camada-4k`. Use the editable scaffold below for custom JavaScript scenes and burned subtitles.
+Inspect `storyboard.html` before rendering. Use the same 1920 × 1080 layout grid for overlays and zoom centers, even on a 480p preview. Set `final` to the delivered MP4. Pass `--overlays PATH` for a different spec. The CLI runs HyperFrames 0.9.107 via npx, or the executable specified by `HYPERFRAMES_BIN`. Keep compact beats ordered, within bounds and non-overlapping. Every MOV is checked for alpha, dimensions, fps and frame count, then reused by content hash. Moving a beat reuses its animation. A title change rerenders that clip and stream-copies the compact layer before recompositing. Reruns preserve existing hand-edited HTML.
 
 Preview the [12 original sound cues](assets/sfx/index.html) locally. Optional `sfx` values are WAV filenames in `assets/sfx/`. `sfx_db` defaults to −18 and accepts −60 through 0. Each cue starts at its beat. Finalization mixes into mono or stereo narration, normalizes the mix and reports measured AAC loudness and peak. With no cues the original AAC is copied. To revise audio alone, pass `finalizar --overlays PATH` with the existing visual MP4. Preserve all visual settings and timing. For generated effects the associated snapshot is used by default.
 
@@ -159,7 +169,7 @@ Preview the [12 original sound cues](assets/sfx/index.html) locally. Optional `s
 
 ### Editable scaffold and custom renders
 
-After watching and approving the first assembly, scaffold the HyperFrames composition:
+For custom 4K scenes use the [graphics-only workflow](.agents/skills/edit-channel-video/references/delivery.md#render-and-finalize). The MP4 instructions below apply to same-size outputs. After watching and approving the first assembly, scaffold the HyperFrames composition:
 
 ```sh
 montagem=projects/tutorial/work/assemblies/REVISION_CODE
@@ -183,7 +193,7 @@ Back at the repository root, finalize the visual delivery. This step muxes the r
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
 
-For a 3840 × 2160 delivery from a Full HD assembly with its original cameras, render the graphics-only sequence above with `--resolution landscape-4k --format mov`. Keep the original Full HD coordinates in `overlays.json`. Run `python3 editor.py finalizar "$montagem" graphics-4k.mov --camada-4k` to recompose the original camera footage and signature over the upscaled, privacy-protected screen. This preserves the approved narration by default and adds selectable subtitles in a separate delivery. The recording of the screen retains its source detail.
+For 3840 × 2160 delivery from the approved 480p assembly, `finalizar --camada-4k` verifies the original media and rebuilds the screen, cameras, signature, privacy masks and effects in a single encode. The approved assembly supplies timing and edited narration. There is no intermediate Full HD video. Existing 1080p assemblies retain their protected screen background for compatibility.
 
 The 4K export skips unused camera footage across long gaps, omits screen scaling behind full-screen camera shots and runs black-frame detection on the encoded H.264 stream during export. For custom canvas or WebGL scenes, use double-resolution canvas backing buffers with the original CSS layout. Keep the approved native transparent MOV and its matching JSON together.
 
@@ -212,7 +222,7 @@ Higgsfield MCP is optional and credit usage requires explicit approval for each 
 ## Channel Assets & Version Management
 
 - **Channel signature:** place the official transparent opening animation in `assets/` (ProRes 4444 with alpha).
-- **Privacy & sensitive data:** blur personal emails, API keys, tokens, and private notifications directly in FFmpeg from the first export (`montagem.mp4`), tracking scrolling and zooms.
+- **Privacy** · Apply planned masks from the first assembly and verify coverage during scrolling and zooms.
 - **Rolling version window:** keep up to three revisions per recording and inspect disk usage (including `hyperframes/` renders, deduplicating hardlinks) with:
 
 ```sh

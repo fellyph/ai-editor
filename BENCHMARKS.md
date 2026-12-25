@@ -2,6 +2,21 @@
 
 The [full-length Antigravity 4K export](#full-length-antigravity-4k-export) went from **5:07 to 4:03** with identical decoded pixels. On a shorter test, preparing retimed graphics was 40.6× faster. The resulting alpha layer was byte-identical. The full composition still needs to place those graphics on the new timeline.
 
+## Parallel plan preparation
+
+Running the four independent analysis tasks together took **18.982 s** in the median trial, down from **28.632 s** sequentially. This saves **9.650 s (33.7%)** through the initial draft on this recording. Editorial review, face tracking, privacy review, approvals and rendering are outside this measurement.
+
+The input was an 18 min 45.3 s recording and four camera files. Each run used a fresh temporary work folder, the same source, first audio track, Educational profile, −40 dB threshold, Portuguese Whisper base model and default acceleration. The CLI ran six alternating trials beginning with parallel mode. These times include process startup. A preliminary separate run of the previous two commands took 36.064 s and is excluded from the paired comparison.
+
+| Mode | Wall time in seconds | Median |
+|---|---|---:|
+| `analisar --cameras … --sequencial` | 28.632, 28.829, 28.570 | 28.632 |
+| `analisar --cameras …` | 20.468, 18.800, 18.982 | 18.982 |
+
+All six runs matched the preliminary run on the canonical JSON for the transcript (2,949 entries), 87 pauses, 140 candidates, recovery log, source metadata and camera composition. In the median parallel trial transcription took 18.847 s, camera sync 9.270 s, silence detection 1.136 s and source hashing 0.638 s. The four tasks started within 3 ms of each other. Recovery waited for words and pauses.
+
+Separately, the saved historical plan had 141 candidates. With two seconds of context on each side, the review tool groups them into 51 windows. Reviewing the full padded intervals individually would play 986.963 s versus 622.459 s grouped. The 364.504 s difference measures overlapping footage at normal playback speed. Actual review time depends on replays, decisions and documentation. Keep the continuous first review.
+
 ## Measured times
 
 These wall-clock seconds are medians and ranges from five alternating trials per case. The input was a stream copy of the first 30 seconds of an approved Portuguese tutorial in `projects/` (902 video frames, 1920 × 1080 at 30 fps). Tests used an Apple M4 Pro, 12 cores, FFmpeg 8.1.1, the multilingual Whisper base model and local HyperFrames 0.9.107. The initial one-minute load average was 5.50. Measurements include local process startup. No download time is included.

@@ -13,7 +13,8 @@ import tempfile
 import unittest
 import wave
 
-from editing.media import assinatura, ff, salvar, sondar
+from editing.media import assinatura, assinatura_pcm, ff, ler, salvar, sondar
+from editing.plan import item
 
 RAIZ = Path(__file__).resolve().parent.parent
 EDITOR = RAIZ / "editor.py"
@@ -302,6 +303,63 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertFalse((projeto / "assemblies").exists())
         self.assertFalse((legacy / "deliveries").exists())
 
+    def test_montagem_480p_e_final_dos_originais_sem_base_hd(self):
+        fonte = self.tmp / "tela.mp4"
+        _criar_video_sintetico(fonte, 640, 420, 4, fps=10)
+        projeto = self._preparar_projeto_sintetico(fonte)
+        cam = self.tmp / "cam.mp4"
+        ff("-f", "lavfi", "-i", "color=green:s=640x360:r=10:d=4", cam)
+        corte = item("pausa", 1700, 2100, "Pausa", "Ação concluída")
+        corte.update(decisao="cortar", justificativa="Sem fala")
+        salvar(projeto/"decisoes.json", [corte])
+        comp = dict(output=dict(width=1920, height=1080, fps=10),
+                    screen_crop=dict(x=0, y=60, w=640, h=360),
+                    cameras=[dict(id="cam", path=str(cam))],
+                    segments=[dict(start_ms=0, end_ms=500, layout="fullscreen_cam", camera="cam"),
+                              dict(start_ms=500, end_ms=1600, layout="screen_pip", camera="cam"),
+                              dict(start_ms=1600, end_ms=2300, layout="fullscreen_cam", camera="cam")],
+                    blurs=[dict(start_ms=300, end_ms=3100, x=31, y=77, w=302, h=33)])
+        salvar(projeto/"composition.json", comp)
+        antiga = _extrair_revisao(_rodar_cli("plano", projeto).stdout)
+        salvar(projeto/"composition.json", dict(comp, preview_height=480))
+        rev = _extrair_revisao(_rodar_cli("plano", projeto).stdout)
+        self.assertNotEqual(antiga, rev)
+        self.assertNotEqual(_rodar_cli("montar", projeto, "--aprovar", antiga, check=False).returncode, 0)
+        _rodar_cli("montar", projeto, "--aprovar", rev, "--encoder", "libx264")
+        pasta = projeto/"assemblies"/rev
+        previa = pasta/"montagem.mp4"
+        reg = ler(pasta/"registro.json")
+        self.assertEqual(reg["dimensoes_montagem"], [854, 480])
+        self.assertEqual(reg["composicao"]["output"], comp["output"])
+        self.assertEqual(reg["mantidos"], [[0, 1700], [2100, 4000]])
+        self.assertEqual(reg["sha256_visuais"], {str(cam): assinatura(cam)})
+        salvar(pasta/"overlays.json", dict(overlays=[dict(type="ui-zoom", source_ms=2600,
+               duration=.2, zoom=[1.15, 1100, 450], ring=dict(x=1050, y=410, w=90, h=80))]))
+        camada = self.tmp/"layer.mov"
+        ff("-f", "lavfi", "-i", "color=red@0.7:s=3840x2160:r=10:d=0.2,format=argb",
+           "-c:v", "qtrle", camada)
+        args = ("finalizar", pasta, camada, "--camada-4k", "--encoder", "libx264")
+        _rodar_cli(*args)
+        final, = pasta.glob("deliveries/*/final.mp4")
+        self.assertEqual(set(projeto.rglob("*.mp4")), {previa, final})
+        v, _, subs = sondar(final)["streams"]
+        self.assertEqual((v["width"], v["height"], v["nb_frames"]), (3840, 2160, "36"))
+        self.assertEqual(sondar(previa)["streams"][0]["nb_frames"], v["nb_frames"])
+        self.assertEqual(subs["codec_name"], "mov_text")
+        self.assertEqual(assinatura_pcm(previa), assinatura_pcm(final))
+        for nome in ("legendas.srt", "legendas.vtt"):
+            self.assertEqual((pasta/nome).read_bytes(), (final.parent/nome).read_bytes())
+        for arquivo in (previa, final):
+            self.assertNotIn("A geometria", _rodar_cli("qualidade", pasta, arquivo).stdout)
+        # A validação acontece até quando o vídeo poderia vir do cache.
+        for arquivo, trecho in ((cam, "câmera"), (fonte, "origem")):
+            original = arquivo.read_bytes()
+            arquivo.write_bytes(b"outra origem")
+            erro = _rodar_cli(*args, check=False)
+            self.assertNotEqual(erro.returncode, 0)
+            self.assertIn(trecho, erro.stderr)
+            arquivo.write_bytes(original)
+
     def test_sync_cli_escreve_composition_json_e_preserva_campos(self):
         taxa = 8000
         tela_sinal = _gerar_rajadas(7.0, taxa=taxa, seed=123)
@@ -314,6 +372,10 @@ class TestCLIEndToEnd(unittest.TestCase):
         _criar_mp4_com_audio(cam_mp4, cam_sinal, taxa, self.tmp)
 
         projeto = self._preparar_projeto_sintetico(tela_mp4)
+        novo = _rodar_cli("sync", projeto, cam_mp4)
+        self.assertEqual(ler(projeto/"composition.json")["preview_height"], 480)
+        self.assertIn("Extração de áudio", novo.stderr)
+        self.assertIn("Tempo de sync", novo.stderr)
         # Pré-popula composition.json para garantir que campos existentes são preservados
         salvar(projeto / "composition.json", {
             "output": {"width": 1920, "height": 1080, "fps": 30},
@@ -324,6 +386,7 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertIn("sony_a6700", res.stdout)
 
         comp = json.loads((projeto / "composition.json").read_text(encoding="utf-8"))
+        self.assertNotIn("preview_height", comp)
         self.assertEqual(comp["output"], {"width": 1920, "height": 1080, "fps": 30})
         self.assertEqual(comp["screen_crop"], {"w": 1920, "h": 1080, "x": 0, "y": 40})
         self.assertEqual(len(comp["cameras"]), 1)

@@ -5,6 +5,7 @@ from operator import mul
 from pathlib import Path
 import subprocess
 import sys
+from time import perf_counter
 
 LIMIAR_DERIVA_MS = 30
 LIMIAR_CORRELACAO = 0.35
@@ -330,16 +331,26 @@ def sincronizar_cameras(
     tela: Path,
     cameras: list[Path],
     audio_tela: int | str = "a:0",
+    *,
+    tempos: dict | None = None,
 ) -> list[dict]:
     """Sincroniza uma lista de câmeras contra a gravação de tela."""
     tela = Path(tela)
+    if tempos is not None:
+        tempos.update(extracao=0.0, alinhamento=0.0)
     if not cameras:
         return []
     taxa_hz = 2000
+    inicio = perf_counter()
     tela_raw = _extrair_pcm(tela, audio_tela, taxa_hz)
     resultados = []
     for cam in cameras:
         cam_path = Path(cam)
         cam_raw = _extrair_pcm(cam_path, "a:0", taxa_hz)
+        extraido = perf_counter()
         resultados.append(_sincronizar_amostras(tela_raw, cam_path, cam_raw, 12.0, taxa_hz))
+        if tempos is not None:
+            tempos["extracao"] += extraido - inicio
+            tempos["alinhamento"] += perf_counter() - extraido
+        inicio = perf_counter()
     return resultados

@@ -1,11 +1,16 @@
 """Validação de composição, enquadramento facial, desfoque localizado e montagem composta."""
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from pathlib import Path
 
-from .media import codificar, segundos, sondar
+from .media import assinatura, codificar, segundos, sondar
 
 LAYOUTS_VALIDOS = ("fullscreen_cam", "screen_pip", "fullscreen_screen")
-CANTOS_PIP_VALIDOS = ("bottom_right", "top_right")
+CANTOS_PIP_VALIDOS = ("bottom_right", "top_right", "side_right")
 MARGEM_PIP = 24
+GRADE = (1920, 1080)
+PREVIA = (854, 480)
+UHD = (3840, 2160)
 
 
 def _eh_int(valor) -> bool:
@@ -49,6 +54,9 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
     if out_w % 2 or out_h % 2:
         raise ValueError("output.width e output.height devem ser pares.")
     output = {"width": out_w, "height": out_h, "fps": out_fps}
+    if "preview_height" in comp:
+        if _exigir_int(comp["preview_height"], "preview_height") != PREVIA[1] or (out_w, out_h) != GRADE:
+            raise ValueError("Use preview_height 480 com a grade de composição 1920 × 1080.")
 
     screen_crop = None
     if comp.get("screen_crop") is not None:
@@ -204,7 +212,16 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
             "reason": reason,
         })
 
+    trocas = comp.get("transitions_ms", [])
+    if not isinstance(trocas, list):
+        raise ValueError("transitions_ms deve ser uma lista de tempos na fonte.")
+    for ms in trocas:
+        _exigir_int(ms, "transitions_ms", minimo=0, maximo=duracao_ms-1)
+    if trocas != sorted(set(trocas)):
+        raise ValueError("transitions_ms deve estar em ordem e sem repetições.")
     return {
+        **({"transitions_ms": trocas} if trocas else {}),
+        **({"preview_height": PREVIA[1]} if "preview_height" in comp else {}),
         "output": output,
         "screen_crop": screen_crop,
         "signature": signature,
@@ -212,6 +229,46 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
         "segments": segments,
         "blurs": blurs,
     }
+
+
+def tamanho_montagem(comp):
+    if "preview_height" in comp:
+        return PREVIA
+    return comp["output"]["width"], comp["output"]["height"]
+
+
+def redimensionar_composicao(comp, tamanho):
+    """Projeta apenas pixels de saída. A máscara arredonda para fora na grade YUV 4:2:0."""
+    destino = deepcopy(comp)
+    destino.pop("preview_height", None)
+    w, h = tamanho
+    ow, oh = comp["output"]["width"], comp["output"]["height"]
+    destino["output"].update(width=w, height=h)
+    for seg in destino["segments"]:
+        pw, ph = seg["pip_size"]
+        seg["pip_size"] = [max(2, 2*round(pw*w/(2*ow))), max(2, 2*round(ph*h/(2*oh)))]
+    for bl in destino["blurs"]:
+        for eixo, lado, novo, antigo in (("x", "w", w, ow), ("y", "h", h, oh)):
+            fim = bl[eixo] + bl[lado]
+            if fim > antigo:
+                raise ValueError("Desfoque fora da área de composição.")
+            inicio = 2 * (bl[eixo]*novo // (2*antigo))
+            bl[eixo] = inicio
+            bl[lado] = 2 * ((fim*novo + 2*antigo-1) // (2*antigo)) - inicio
+        bl["sigma"] = min(200, max(1, round(bl["sigma"]*h/oh)))
+    return destino
+
+
+def assinaturas_visuais(comp, raiz):
+    """Protege a câmera e a assinatura que serão relidas depois da aprovação."""
+    usados = {s["camera"] for s in comp["segments"] if s["layout"] != "fullscreen_screen"}
+    arquivos = {c["path"] for c in comp["cameras"] if c["id"] in usados}
+    sig = comp.get("signature")
+    if sig and sig["enabled"]:
+        arquivos.add(sig["path"])
+    caminhos = sorted(arquivos)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return dict(zip(caminhos, pool.map(assinatura, (raiz/path for path in caminhos))))
 
 
 def calcular_recorte_rosto(
@@ -290,19 +347,53 @@ def filtro_blurs(
 
     linhas: list[str] = []
     atual = ent
+    # Cada split seguido de overlay duplica os caminhos no grafo. Recortes
+    # ativos em tempos distintos podem compartilhar o mesmo quadro de entrada.
+    # Preserve a ordem dos desfoques simultâneos, inclusive no limite de between.
+    inicio = 0
     for i, (bl, ivs) in enumerate(ativos):
+        if i == inicio:
+            fim = i + 1
+            intervalos = list(ivs)
+            while fim < len(ativos):
+                novos = ativos[fim][1]
+                if any(a <= d and c <= b for a, b in intervalos for c, d in novos):
+                    break
+                intervalos.extend(novos)
+                fim += 1
+            rois = "".join(f"[_blur_roi_{j}]" for j in range(i, fim))
+            linhas.append(f"[{atual}]split={fim-i+1}[_blur_base_{i}]{rois}")
+            atual = f"_blur_base_{i}"
+            inicio = fim
         prox = sai if i == len(ativos) - 1 else f"_blur_out_{i}"
-        base = f"_blur_base_{i}"
         roi = f"_blur_roi_{i}"
         borrado = f"_blur_g_{i}"
         x, y, w, h = bl["x"], bl["y"], bl["w"], bl["h"]
         sigma = bl.get("sigma", 20)
         condicao = "+".join(f"between(t,{segundos(a)},{segundos(b)})" for a, b in ivs)
-        linhas.append(f"[{atual}]split=2[{base}][{roi}]")
         linhas.append(f"[{roi}]crop={w}:{h}:{x}:{y},gblur=sigma={sigma}:steps=3:enable='{condicao}'[{borrado}]")
-        linhas.append(f"[{base}][{borrado}]overlay={x}:{y}:enable='{condicao}'[{prox}]")
+        linhas.append(f"[{atual}][{borrado}]overlay={x}:{y}:enable='{condicao}'[{prox}]")
         atual = prox
     return linhas
+
+
+def transicoes_em_quadros(comp, mantidos):
+    """Localiza as fusões após os cortes. Os limites de quadros são inclusivos."""
+    fps = comp["output"]["fps"]
+    n = max(2, round(fps * 0.2))
+    total = (sum(b-a for a, b in mantidos)*fps + 999)//1000
+    janelas = []
+    for ms in comp.get("transitions_ms", []):
+        trechos = mapear_intervalo(ms, ms+1, mantidos)
+        if not trechos:
+            continue
+        inicio = (trechos[0][0]*fps + 999)//1000
+        fim = inicio + n - 2
+        if inicio >= n-1 and fim < total-1:
+            if janelas and inicio <= janelas[-1][1]:
+                raise ValueError("Transições sobrepostas após os cortes.")
+            janelas.append((inicio, fim))
+    return janelas
 
 
 def _particionar_fatias(
@@ -344,6 +435,7 @@ def _particionar_fatias(
                     "camera": seg["camera"],
                     "pip_corner": seg["pip_corner"],
                     "pip_size": seg["pip_size"],
+                    "aspecto_pip": seg.get("aspecto_pip", seg["pip_size"]),
                 })
                 cursor = ov_b
         if cursor < kb:
@@ -418,6 +510,14 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     if not mantidos:
         raise ValueError("A montagem precisa preservar pelo menos um trecho.")
     norm = validar_composicao(comp, meta["duracao_ms"])
+    previa = "preview_height" in norm
+    if previa:
+        grade = norm
+        norm = redimensionar_composicao(grade, PREVIA)
+        # A proporção do recorte nativo independe do arredondamento na prévia.
+        for seg, original in zip(norm["segments"], grade["segments"]):
+            seg["aspecto_pip"] = original["pip_size"]
+        margem = 2*round(MARGEM_PIP*PREVIA[1]/(2*GRADE[1]))
     out_w = norm["output"]["width"]
     out_h = norm["output"]["height"]
     fps = norm["output"]["fps"]
@@ -437,9 +537,10 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     fatias = _particionar_fatias(mantidos, norm["segments"]) if norm["segments"] else []
 
     entradas: list = ["-i", fundo_aprovado or meta["fonte"]]
-    if fundo_aprovado is not None:
-        # A tela já tem cortes e máscaras. Unir trechos contíguos reduz as
-        # ramificações do filtro sem alterar o relógio de nenhuma câmera.
+    otimizar = fundo_aprovado is not None or previa or (out_w, out_h) == UHD
+    if otimizar:
+        # A tela recebe os cortes antes da divisão por layout. Unir trechos
+        # contíguos reduz as ramificações sem mudar o relógio das câmeras.
         unidas = []
         for fatia in fatias:
             if unidas and fatia["layout"] == unidas[-1]["layout"] == "fullscreen_screen":
@@ -456,8 +557,8 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         if not cid:
             continue
         # Cada nova entrada mantém um decodificador e seus buffers. Limite o
-        # número e reserve buscas adicionais para lacunas longas na entrega UHD.
-        saltar = (fundo_aprovado is not None and cid in fim_cam and saltos < 4
+        # número e reserve buscas adicionais para lacunas longas.
+        saltar = (otimizar and cid in fim_cam and saltos < 4
                   and fatia["src_start"] - fim_cam[cid] >= 15000)
         if cid not in fontes_cam or saltar:
             cpath = _resolver_caminho(cams_por_id[cid]["path"], raiz)
@@ -490,12 +591,14 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     filtros: list[str] = []
     precisa_tela = (not fatias) or any(f["layout"] != "fullscreen_cam" for f in fatias)
 
-    if precisa_tela and fundo_aprovado is not None:
+    selecionar = ""
+    if precisa_tela and otimizar:
         # Descarte apenas o fundo inteiramente substituído por câmera. Mantenha
         # os PTS originais para os recortes posteriores, inclusive após lacunas.
         ocultos = [f"between(n,{quadro(f['m_start'])},{quadro(f['m_end'])-1})"
                    for f in fatias if f["layout"] == "fullscreen_cam"]
         selecionar = f"select='not({'+'.join(ocultos)})'," if 0 < len(ocultos) <= 64 else ""
+    if precisa_tela and fundo_aprovado is not None:
         filtros.append(f"[0:v:0]settb=1/{fps},setpts=N,{selecionar}"
                        f"scale={out_w}:{out_h}:flags=lanczos,setsar=1[v_screen]")
     elif precisa_tela:
@@ -509,7 +612,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
             "setsar=1",
             "format=yuv420p",
         ])
-        pos_tela = ",".join(cadeia_tela)
+        pos_tela = selecionar + ",".join(cadeia_tela)
         v_idx = meta["video"]
         if len(mantidos) == 1:
             a, b = mantidos[0]
@@ -551,7 +654,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         seg_pads: list[str] = []
         for i, f in enumerate(fatias):
             layout = f["layout"]
-            unidade = "pts" if fundo_aprovado is not None else "frame"
+            unidade = "pts" if otimizar else "frame"
             recorte_tela = (f"trim=start_{unidade}={quadro(f['m_start'])}:"
                             f"end_{unidade}={quadro(f['m_end'])},setpts=PTS-STARTPTS")
             if layout == "fullscreen_screen":
@@ -576,12 +679,21 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
                 else:  # screen_pip
                     pw, ph = f["pip_size"]
                     pad_t = mapa_tela[i]
+                    if f["pip_corner"] == "side_right":
+                        # A interface inteira permanece visível ao lado do apresentador.
+                        livre = _par(out_w - pw - 2*margem)
+                        if livre < out_w // 2 or ph + 2*margem > out_h:
+                            raise ValueError("Espaço insuficiente para a coluna da câmera.")
+                        recorte_tela += (
+                            f",scale={livre}:-2:flags=lanczos,setsar=1,"
+                            f"pad={out_w}:{out_h}:0:(oh-ih)/2:color=0x141925"
+                        )
                     filtros.append(f"[{pad_t}]{recorte_tela}[bg_{i}]")
                     cw_src, ch_src = cam_dims[f["camera"]]
                     fc = tuple(cam["face_center"]) if cam["face_center"] is not None else None
-                    rw, rh = _recorte_aspecto(cw_src, ch_src, pw, ph)
+                    rw, rh = _recorte_aspecto(cw_src, ch_src, *f["aspecto_pip"])
                     cw, ch, cx, cy = calcular_recorte_rosto(cw_src, ch_src, fc, rw, rh)
-                    if cam.get("face_track_x"):
+                    if meta.get("rastreamento_facial", True) and cam.get("face_track_x"):
                         cx = _posicao_lateral(cam["face_track_x"], f["src_start"], f["src_end"], cw_src, cw)
                     filtros.append(
                         f"[{cidx}:v]trim=start={segundos(cam_a)}:end={segundos(cam_b)},"
@@ -590,11 +702,8 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
                         f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=yuv420p[pip_{i}]"
                     )
                     ox = max(0, out_w - pw - margem)
-                    oy = (
-                        margem
-                        if f["pip_corner"] == "top_right"
-                        else max(0, out_h - ph - margem)
-                    )
+                    oy = {"top_right": margem, "side_right": (out_h-ph)//2,
+                          "bottom_right": max(0, out_h-ph-margem)}[f["pip_corner"]]
                     filtros.append(
                         f"[bg_{i}][pip_{i}]overlay={ox}:{oy}:eof_action=pass[seg_{i}]"
                     )
@@ -611,6 +720,21 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     if not precisa_tela and meta.get("video") is None and norm["blurs"]:
         filtros.extend(filtro_blurs(norm["blurs"], v_comp, "v_cam_protegida", mantidos=mantidos))
         v_comp = "v_cam_protegida"
+
+    # Misturar apenas na troca visual, depois dos desfoques e antes da assinatura.
+    # Desativado, tmix pode devolver o quadro mais antigo da janela, com
+    # PTS repetido. Mantenha uma via intacta e use a mistura só nas trocas.
+    janelas = transicoes_em_quadros(norm, mantidos)
+    if janelas:
+        condicao = "+".join(f"between(n,{a},{b})" for a,b in janelas)
+        n = janelas[0][1] - janelas[0][0] + 2
+        filtros.append(f"[{v_comp}]settb=1/{fps},setpts=N,split=2[v_base][v_aux]")
+        # Pesos crescentes evitam o acumulador de pesos iguais do tmix, que
+        # não acompanha a luminosidade enquanto o filtro está desativado.
+        pesos = " ".join(f"{1+i*0.1/(n-1):.5f}" for i in range(n))
+        filtros.append(f"[v_aux]tmix=frames={n}:weights='{pesos}':enable='{condicao}',setpts=N[v_fusao]")
+        filtros.append(f"[v_base][v_fusao]blend=all_expr=B:enable='{condicao}'[v_mix]")
+        v_comp = "v_mix"
 
     if sig_idx is not None:
         dur_s = f"{sig['duration_s']:g}"

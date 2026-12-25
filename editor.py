@@ -6,14 +6,17 @@ import os
 import shutil
 import sys
 import tempfile
+from time import perf_counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fractions import Fraction
 
 from editing.beats import carregar_beats
-from editing.framing import montar_video_composto, validar_composicao
+from editing.framing import (PREVIA, assinaturas_visuais, montar_video_composto,
+                             tamanho_montagem, validar_composicao)
 from editing.media import (ENCODERS, assinatura, assinatura_pcm, audio_editado, detectar_pausas, ff, ler,
                            medir, normalizar_e_montar, salvar, sondar, transcrever, video_editado)
+from editing.motion import grade_efeitos
 from editing.overlays import gerar_composicao_html
 from editing.paths import ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir
 from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relatorio, revisao,
@@ -21,7 +24,7 @@ from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relat
 from editing.quality import comparar_video, dimensoes, extrair_quadros, relatorio_qc
 from editing.privacy import ErroPrivacidade, conferir, resumo
 from editing.recovery import recuperar
-from editing.review import revisar
+from editing.review import janelas_revisao, revisar
 from editing.storyboard import storyboard
 from editing.sound import misturar, preparar_sons
 from editing.sync import sincronizar_cameras
@@ -44,6 +47,7 @@ def carregar_composicao(pasta, duracao_ms):
 
 
 def preparar(args):
+    inicio = perf_counter()
     fonte, modelo = args.video.resolve(strict=True), args.modelo.resolve(strict=True)
     if not math.isfinite(args.limiar_db) or args.limiar_db >= 0:
         raise ValueError("--limiar-db precisa ser um número finito negativo.")
@@ -62,31 +66,69 @@ def preparar(args):
         raise ValueError("Faixa de áudio fora do intervalo.")
     audio = audios[idx]["index"]
     duracao = round(float(probe["format"]["duration"])*1000)
-    meta = dict(fonte=str(fonte), sha256=assinatura(fonte), duracao_ms=duracao, video=v["index"],
+    meta = dict(fonte=str(fonte), duracao_ms=duracao, video=v["index"],
                 audio=audio, dimensoes=dimensoes(v), sar=v.get("sample_aspect_ratio","1:1"),
                 perfil=args.perfil, limiar_db=args.limiar_db)
+    for campo in ("rastreamento_facial", "privacidade"):
+        escolha = getattr(args, campo)
+        if escolha is not None:
+            meta[campo] = escolha == "sim"
+    cameras = _caminhos_cameras(args.cameras)
     minimo,respiro = PERFIS[args.perfil]
+    etapas = {}
+
+    def executar_etapa(nome, funcao, *parametros):
+        comeco = perf_counter()
+        resultado = funcao(*parametros)
+        etapas[nome] = dict(inicio_s=round(comeco-inicio, 4), duracao_s=round(perf_counter()-comeco, 4))
+        return resultado
+
     args.pasta.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.pasta.parent) as tmp:
         projeto = Path(tmp)/"project"
         tecnico = projeto/TECHNICAL
         tecnico.mkdir(parents=True)
-        palavras = transcrever(fonte, audio, tecnico, modelo, args.idioma, args.cpu)
-        pausas = detectar_pausas(fonte, audio, minimo/1000, args.limiar_db, duracao)
-        if not args.sem_recuperacao:
-            palavras, tentativas = recuperar(tecnico, palavras, pausas, duracao, modelo,
-                                              args.idioma, args.cpu, args.vocabulario)
-            if tentativas:
-                total = sum(x["estado"] == "proposta" for x in tentativas)
-                print(f"Recuperação · {total}/{len(tentativas)} blocos com proposta. "
-                      "Confira todos os intervalos de recovery.json no áudio.")
-        itens = candidatos(pausas, palavras, respiro, duracao)
+        # Os originais são somente leitura. A recuperação depende da fala
+        # e das pausas e pode começar antes do fim da sincronização.
+        with ThreadPoolExecutor(max_workers=1 if args.sequencial else 4) as pool:
+            digest = pool.submit(executar_etapa, "sha256", assinatura, fonte)
+            fala = pool.submit(executar_etapa, "transcricao", transcrever,
+                               fonte, audio, tecnico, modelo, args.idioma, args.cpu)
+            silencios = pool.submit(executar_etapa, "pausas", detectar_pausas,
+                                    fonte, audio, minimo/1000, args.limiar_db, duracao)
+            if cameras:
+                sync = pool.submit(executar_etapa, "sync", _alinhar, fonte, audio, cameras)
+            palavras, pausas = fala.result(), silencios.result()
+            if not args.sem_recuperacao:
+                recuperacao = pool.submit(executar_etapa, "recuperacao", recuperar,
+                                         tecnico, palavras, pausas, duracao, modelo,
+                                         args.idioma, args.cpu, args.vocabulario)
+                palavras, tentativas = recuperacao.result()
+                if tentativas:
+                    total = sum(x["estado"] == "proposta" for x in tentativas)
+                    print(f"Recuperação · {total}/{len(tentativas)} blocos com proposta. "
+                          "Confira todos os intervalos de recovery.json no áudio.")
+            meta["sha256"] = digest.result()
+            if cameras:
+                resultados, tempos = sync.result()
+                _salvar_sincronia(projeto, meta, resultados, tempos)
+                etapas["sync"].update(extracao_s=round(tempos["extracao"], 4),
+                                      alinhamento_s=round(tempos["alinhamento"], 4))
+        itens = executar_etapa("candidatos", candidatos, pausas, palavras, respiro, duracao)
         salvar(tecnico/"fonte.json", meta)
         salvar(tecnico/"transcricao.json", palavras)
         salvar(tecnico/"pausas.json", pausas)
         salvar(projeto/"decisoes.json", itens)
-        dados = meta,palavras,itens
-        (projeto/"plano.md").write_text(relatorio(meta,itens,[],revisao(dados)))
+        comp = carregar_composicao(projeto, duracao)
+        codigo = revisao_projeto(meta, palavras, itens, comp)
+        (projeto/"plano.md").write_text(relatorio(meta, itens, [], codigo), encoding="utf-8")
+        janelas = janelas_revisao(itens, [(0, duracao)])
+        revisao_inicial = dict(candidatos=len(itens), janelas=len(janelas["janelas"]),
+                               contexto_ms=janelas["contexto_ms"], individual_ms=janelas["individual_ms"],
+                               agrupado_ms=janelas["agrupado_ms"])
+        salvar(tecnico/"analysis-timings.json", dict(
+            paralelo=not args.sequencial, total_s=round(perf_counter()-inicio, 4),
+            etapas=etapas, revisao_inicial=revisao_inicial))
         # Reserva exclusiva. Falhas anteriores a este ponto não deixam análise parcial.
         args.pasta.mkdir()
         for arquivo in projeto.iterdir():
@@ -135,6 +177,8 @@ def montar(args):
     cortes, mantidos = validar(meta, palavras, itens, aprovar=True)
     if assinatura(Path(meta["fonte"])) != meta["sha256"]:
         raise ValueError("O arquivo de origem mudou desde a análise.")
+    originais = (assinaturas_visuais(comp, RAIZ)
+                 if comp and tamanho_montagem(comp) == PREVIA else None)
     saida = new_revision(args.pasta, ASSEMBLIES, codigo)
     saida.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
@@ -148,6 +192,8 @@ def montar(args):
             video = args.reusar_video/"montagem.mp4"
             if registro["revisao"] != codigo or assinatura(video) != registro["sha256_montagem"]:
                 raise ValueError("A imagem a reutilizar não corresponde à montagem desta revisão.")
+            if originais is not None and originais != registro.get("sha256_visuais"):
+                raise ValueError("As mídias visuais da prévia mudaram ou não puderam ser verificadas.")
         elif comp is not None:
             montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ, args.encoder)
         else:
@@ -171,6 +217,8 @@ def montar(args):
         )
         if comp is not None:
             reg["composicao"] = comp
+        if originais is not None:
+            reg["sha256_visuais"] = originais
         salvar(pacote/"registro.json", reg)
         (pacote/"plano-aprovado.md").write_text(relatorio(meta, itens, cortes, codigo), encoding="utf-8")
         (pacote/"qualidade.md").write_text(
@@ -180,12 +228,32 @@ def montar(args):
     print(f"Primeira montagem, legendas e relatório em {saida.resolve()}.")
 
 
+def _caminhos_cameras(cameras):
+    caminhos = [c.resolve(strict=True) for c in cameras]
+    if len({c.stem for c in caminhos}) != len(caminhos):
+        raise ValueError("Cada câmera precisa ter um nome de arquivo distinto sem a extensão.")
+    return caminhos
+
+
+def _alinhar(fonte, audio, cameras):
+    tempos = {}
+    resultados = sincronizar_cameras(fonte, cameras, audio_tela=audio, tempos=tempos)
+    return resultados, tempos
+
+
 def sincronizar(args):
     meta = ler(technical_dir(args.pasta) / "fonte.json")
-    cams = [c.resolve() for c in args.cameras]
-    resultados = sincronizar_cameras(Path(meta["fonte"]), cams, audio_tela=meta["audio"])
-    comp_path = args.pasta / "composition.json"
-    comp = ler(comp_path) if comp_path.is_file() else {}
+    resultados, tempos = _alinhar(Path(meta["fonte"]), meta["audio"], _caminhos_cameras(args.cameras))
+    _salvar_sincronia(args.pasta, meta, resultados, tempos)
+
+
+def _salvar_sincronia(pasta, meta, resultados, tempos):
+    comp_path = pasta / "composition.json"
+    if comp_path.is_file():
+        comp = ler(comp_path)
+    else:
+        w, h = meta["dimensoes"]
+        comp = {"preview_height": PREVIA[1]} if w > h and meta["perfil"] != "Reels" else {}
     if not isinstance(comp, dict):
         raise ValueError("composition.json deve conter um objeto JSON.")
     existentes = {
@@ -201,6 +269,8 @@ def sincronizar(args):
         cameras.append(entrada)
     comp["cameras"] = cameras
     salvar(comp_path, comp)
+    print(f"Extração de áudio · {tempos['extracao']:.2f} s · alinhamento e deriva · "
+          f"{tempos['alinhamento']:.2f} s", file=sys.stderr)
     print("| Câmera | Offset (ms) | Deriva (ms) | Correlação | Aviso |")
     print("|---|---:|---:|---:|---|")
     for res in resultados:
@@ -239,7 +309,7 @@ def efeitos(args):
         return
     probe = sondar(video)
     v = next(s for s in probe["streams"] if s["codec_type"] == "video")
-    w, h = dimensoes(v)
+    w, h = dimensoes(grade_efeitos(v, overlays_spec) if overlays_spec else v)
     dur = float(probe["format"]["duration"])
     cues = reg["legendas"] if args.burn_subtitles else None
     conteudo = gerar_composicao_html(
@@ -271,6 +341,7 @@ def qualidade(args):
     entrega = args.video.with_name("exportacao-4k.json")
     if entrega.exists() and ler(entrega)["sha256_video"] == assinatura(args.video):
         comp = dict(comp, output=ler(entrega)["output"])
+        comp.pop("preview_height", None)
     pretos = None
     if args.frames:
         snapshot = args.video.with_name("overlays.json")
@@ -425,6 +496,12 @@ def main():
     p.add_argument("--vocabulario", default="", help="termos públicos para orientar a recuperação")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")
+    p.add_argument("--cameras", nargs="+", type=Path, default=[], help="alinhar as câmeras durante a análise")
+    p.add_argument("--sequencial", action="store_true", help="executar uma tarefa de análise por vez")
+    p.add_argument("--rastreamento-facial", choices=("sim", "nao", "não"),
+                   help="registrar a escolha de rastreamento do retrato lateral para a edição")
+    p.add_argument("--privacidade", choices=("sim", "nao", "não"),
+                   help="registrar a escolha da revisão dedicada de privacidade para o plano")
     p.set_defaults(func=preparar)
     p = sub.add_parser("sync", help="sincronizar câmeras com a gravação de tela e atualizar composition.json")
     p.add_argument("pasta", type=Path, help="pasta da análise")
@@ -492,10 +569,13 @@ def main():
     p.add_argument("--limite", type=int, default=3, help="limite de revisões mantidas (padrão: 3)")
     p.set_defaults(func=versoes)
     args = parser.parse_args()
+    inicio = perf_counter()
     try:
         args.func(args)
     except (ValueError, KeyError, OSError, StopIteration, TypeError) as exc:
         sys.exit(f"Erro: {exc}")
+    if args.comando in {"analisar", "sync", "privacidade", "montar", "storyboard", "efeitos", "finalizar", "qualidade"}:
+        print(f"Tempo de {args.comando} · {perf_counter()-inicio:.2f} s", file=sys.stderr)
 
 if __name__ == "__main__":
     main()
