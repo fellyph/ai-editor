@@ -37,3 +37,15 @@ class TestPortraitTrack(unittest.TestCase):
                 "-f", "rawvideo", "-"])
             self.assertLess(data[32 * 4], 20)
             self.assertGreater(data[33 * 4], 230)
+
+            # Desativar a opção preserva a posição fixa mesmo com trilha anterior.
+            comp["cameras"][0]["face_center"] = [50, 90]
+            fixo = root / "fixo.mp4"
+            montar_video_composto(dict(fonte=screen, video=0, duracao_ms=3000, rastreamento_facial=False),
+                                  comp, [(1100, 1900)], [(0, 1100), (1900, 3000)],
+                                  fixo, root / "fixo.txt", root)
+            dados = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", str(fixo), "-vf", "crop=2:2:266:90,format=gray",
+                "-f", "rawvideo", "-"])
+            self.assertEqual(len(dados), len(data))
+            self.assertLess(max(dados), 20)

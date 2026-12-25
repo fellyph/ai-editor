@@ -5,6 +5,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from .framing import GRADE, PREVIA
 from .media import assinatura, codificar, executar, ff, ler, salvar, sondar
 from .overlays import gerar_composicao_html, validar_overlays
 from .plan import revisao
@@ -115,13 +116,22 @@ def _cache_mov(cache, chave, produzir, validar):
     return mov, True
 
 
+def grade_efeitos(ref, spec):
+    """Conserva os quadros da prévia e usa a grade lógica para o desenho."""
+    if (ref["width"], ref["height"]) == PREVIA and (spec["width"], spec["height"]) == GRADE:
+        return dict(ref, width=GRADE[0], height=GRADE[1])
+    return ref
+
+
 def camada_incremental(pasta, video, spec, uhd=False):
     """Cacheia apenas os pixels animados. O deslocamento e o som ficam fora do MOV."""
     ref = dados_video(video)
+    if uhd:
+        ref = grade_efeitos(ref, spec)
     fps = Fraction(ref["avg_frame_rate"])
     w, h = ref["width"], ref["height"]
-    if uhd and (w, h) != (1920, 1080):
-        raise ValueError("A camada UHD requer uma montagem Full HD.")
+    if uhd and (w, h) != GRADE:
+        raise ValueError("Use uma montagem 480p ou 1080p e a grade 1920 × 1080 para efeitos 4K.")
     escala = 2 if uhd else 1
     def validar_alfa(v, n):
         if (v["width"], v["height"]) != (w*escala, h*escala) or Fraction(v["avg_frame_rate"]) != fps:

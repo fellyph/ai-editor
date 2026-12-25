@@ -166,6 +166,35 @@ class Player(Pasta):
         self.assertEqual(len(self.player.estado()["notas"]), 1)
 
 
+class Previa480p(Pasta):
+    def test_storyboard_e_camada_4k_a_partir_da_previa_480p(self):
+        video = self.rev/"montagem.mp4"
+        ff("-f", "lavfi", "-i", "color=blue:s=854x480:r=30:d=1", video)
+        salvar(self.rev/"registro.json", dict(mantidos=[[0, 1000]], sha256_montagem=assinatura(video)))
+        spec = dict(width=1920, height=1080, overlays=[dict(pill(start=.2), duration=.2,
+                                                           zoom=[1.15, 1320, 720])])
+        salvar(self.rev/"overlays.json", spec)
+
+        def hf(*args):
+            if args[0] == "--version":
+                return SimpleNamespace(stdout="0.9.107")
+            self.assertIn('data-width="1920" data-height="1080"', (args[1]/"index.html").read_text())
+            if args[0] == "snapshot":
+                args[-1].mkdir()
+                (args[1]/"0.png").rename(args[-1]/"at-0.3s.png")
+                return
+            self.assertEqual(args[args.index("--resolution")+1], "4k")
+            ff("-f", "lavfi", "-i", "color=white@0:s=3840x2160:r=30:d=0.2,format=argb",
+               "-c:v", "qtrle", args[-1])
+
+        with patch("editing.storyboard.hyperframes", side_effect=hf):
+            storyboard(SimpleNamespace(pasta=self.rev, overlays=None))
+        with patch("editing.motion.hyperframes", side_effect=hf):
+            mov = camada_incremental(self.rev, video, spec, uhd=True)
+        v = sondar(mov)["streams"][0]
+        self.assertEqual((v["width"], v["height"], v["nb_frames"]), (3840, 2160, "6"))
+
+
 class Render(Pasta):
     def setUp(self):
         super().setUp()

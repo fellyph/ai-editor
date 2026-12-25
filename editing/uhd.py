@@ -1,9 +1,10 @@
 """Exportação UHD em uma passagem com câmeras originais e camada HyperFrames 4K."""
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from fractions import Fraction
+from pathlib import Path
 
-from .framing import MARGEM_PIP, grafo_composicao
+from .framing import (GRADE, MARGEM_PIP, PREVIA, UHD, assinaturas_visuais,
+                      grafo_composicao, redimensionar_composicao, tamanho_montagem)
 from .media import assinatura, codificar, executar, ler, sondar
 from .motion import grafo_camada
 from .paths import DELIVERIES, LEGACY
@@ -13,26 +14,21 @@ from .quality import DETECTOR, intervalos_pretos
 
 def preparar_uhd(reg, spec):
     """Dimensiona apenas as coordenadas do destino. Recortes e rostos são da fonte."""
-    comp = deepcopy(reg["composicao"])
+    origem = reg.get("composicao")
+    if not origem or tamanho_montagem(origem) not in (PREVIA, GRADE):
+        raise ValueError("A entrega UHD requer uma montagem composta em 854 × 480 ou 1920 × 1080.")
+    if (spec["width"], spec["height"]) != GRADE:
+        raise ValueError("Use a grade 1920 × 1080 em overlays.json para efeitos 4K.")
+    comp = redimensionar_composicao(origem, UHD)
     fx = deepcopy(spec)
-    for obj in (comp["output"], fx):
-        if (obj["width"], obj["height"]) != (1920, 1080):
-            raise ValueError("A composição e os efeitos de referência devem ser Full HD.")
-        obj.update(width=3840, height=2160)
-    for seg in comp["segments"]:
-        seg["pip_size"] = [2*x for x in seg["pip_size"]]
-    for bl in comp["blurs"]:
-        for campo in ("x", "y", "w", "h"):
-            bl[campo] *= 2
-        bl["sigma"] = min(200, 2*bl["sigma"])
+    fx.update(width=UHD[0], height=UHD[1])
     for item in fx["overlays"]:
         if item.get("zoom") is not None:
             escala, x, y = item["zoom"]
             item["zoom"] = [escala, 2*x, 2*y]
-    # A assinatura já está na tela aprovada. Só precisamos renderizá-la
-    # novamente quando a abertura é substituída pelo arquivo da câmera.
+    # Só montagens antigas em 1080p usam a tela já assinada como fundo.
     sig = comp.get("signature")
-    if sig and sig["enabled"]:
+    if tamanho_montagem(origem) == GRADE and sig and sig["enabled"]:
         inicio = reg["mantidos"][0][0]
         primeira = next((s for s in comp["segments"] if s["start_ms"] <= inicio < s["end_ms"]), None)
         if not primeira or primeira["layout"] != "fullscreen_cam":
@@ -43,15 +39,16 @@ def preparar_uhd(reg, spec):
 def chave_imagem(reg, visual, raiz, sha_camada, encoder):
     """Inclui as mídias externas que o hash da montagem não protege."""
     comp, _ = preparar_uhd(reg, visual)
-    usados = {s.get("camera") for s in comp["segments"] if s["layout"] != "fullscreen_screen"}
-    arquivos = {c["path"] for c in comp["cameras"] if c["id"] in usados}
-    sig = comp.get("signature")
-    if sig and sig["enabled"]:
-        arquivos.add(sig["path"])
-    caminhos = sorted(arquivos)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        hashes = dict(zip(caminhos, pool.map(assinatura, (raiz/path for path in caminhos))))
-    return revisao(["uhd-v1", reg["sha256_montagem"], reg["mantidos"], comp, hashes, sha_camada,
+    hashes = assinaturas_visuais(comp, raiz)
+    versao = "uhd-v1"
+    if tamanho_montagem(reg["composicao"]) == PREVIA:
+        meta = reg["fonte"]
+        if assinatura(Path(meta["fonte"])) != meta["sha256"]:
+            raise ValueError("A gravação de origem mudou desde a análise.")
+        if ("preview_height" in reg["composicao"] or "sha256_visuais" in reg) and hashes != reg.get("sha256_visuais"):
+            raise ValueError("Uma câmera ou a assinatura mudou desde a prévia aprovada.")
+        versao = ["uhd-originais-v1", meta["sha256"], meta["video"], reg["composicao"]["output"]]
+    return revisao([versao, reg["sha256_montagem"], reg["mantidos"], comp, hashes, sha_camada,
                     visual, encoder, DETECTOR])
 
 
@@ -80,17 +77,22 @@ def renderizar_uhd(reg, spec, raiz, base, camada, final, idioma, script, encoder
     comp, fx = preparar_uhd(reg, spec)
     ref = next(s for s in sondar(base)["streams"] if s["codec_type"] == "video")
     alfa = next(s for s in sondar(camada)["streams"] if s["codec_type"] == "video")
-    if (ref["width"], ref["height"]) != (1920, 1080) or (
+    tamanho = tamanho_montagem(reg["composicao"])
+    if (ref["width"], ref["height"]) != tamanho or (
             Fraction(ref["avg_frame_rate"]) != comp["output"]["fps"]):
         raise ValueError("A montagem de referência não corresponde à composição.")
+    # A prévia fornece apenas o relógio e a narração editada. A imagem é
+    # recomposta dos originais com os cortes, as máscaras e a assinatura.
+    fundo = None if tamanho == PREVIA else base
+    margem = round(MARGEM_PIP * UHD[1] / reg["composicao"]["output"]["height"])
     entradas, filtros, fps = grafo_composicao(
-        reg["fonte"], comp, reg["mantidos"], raiz, fundo_aprovado=base, margem=2*MARGEM_PIP)
+        reg["fonte"], comp, reg["mantidos"], raiz, fundo_aprovado=fundo, margem=margem)
     idx = entradas.count("-i")
     entradas.extend(["-i", camada])
     idx_audio = 0
-    if audio and audio != base:
+    if fundo is None or (audio and audio != base):
         idx_audio = entradas.count("-i")
-        entradas.extend(["-i", audio])
+        entradas.extend(["-vn", "-i", audio or base])
     filtros.append(grafo_camada(fx, dict(ref, width=3840, height=2160), alfa,
                                 imagem="v", alfa=f"{idx}:v:0", saida="uhd"))
     script.write_text(";\n".join(filtros), encoding="utf-8")

@@ -35,11 +35,24 @@ class TestSkillPlan(unittest.TestCase):
     def write(self, name, data):
         (self.work / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def check_plan(self):
-        result = subprocess.run([sys.executable, SKILL / "scripts/check_plan.py", self.work],
+    def check_plan(self, *args):
+        result = subprocess.run([sys.executable, SKILL / "scripts/check_plan.py", self.work, *args],
                                 capture_output=True, text=True, cwd=self.work)
         self.assertNotIn("private-example", result.stdout + result.stderr)
         return result
+
+    def test_dispensa_varredura_mas_confere_mascaras_existentes(self):
+        self.write("_technical/fonte.json", dict(duracao_ms=10000, dimensoes=[1280, 800],
+                                                  privacidade=False, rastreamento_facial=False))
+        self.write("composition.json", self.comp)
+        result = self.check_plan("--referencias", self.work/"inexistente.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("enquadramento fixo", result.stdout)
+        self.assertIn("Varredura de referências desativada", result.stdout)
+        self.assertIn("blurs[0]", result.stdout)
+        self.comp["blurs"][0]["x"] += 1
+        self.write("composition.json", self.comp)
+        self.assertNotEqual(self.check_plan().returncode, 0)
 
     def test_mapeia_tempos_sem_alterar_projeto(self):
         def snapshot():

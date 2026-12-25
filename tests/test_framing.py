@@ -9,6 +9,8 @@ from editing.framing import (
     filtro_blurs,
     mapear_intervalo,
     montar_video_composto,
+    redimensionar_composicao,
+    transicoes_em_quadros,
     validar_composicao,
 )
 from editing.media import ff, sondar
@@ -23,6 +25,20 @@ def _gerar_video(path: Path, cor: str, duracao_s: float, w: int = 640, h: int = 
 
 
 class TestValidarComposicao(unittest.TestCase):
+    def test_transicoes_na_fonte_sobrevivem_aos_cortes_e_ao_uhd(self):
+        comp = validar_composicao({"preview_height": 480, "transitions_ms": [750, 1000]}, 2000)
+        mantidos = [(0, 500), (1000, 2000)]
+        for tamanho in [(854, 480), (3840, 2160)]:
+            redimensionada = redimensionar_composicao(comp, tamanho)
+            self.assertEqual(transicoes_em_quadros(redimensionada, mantidos), [(15, 19)])
+        self.assertNotIn("transitions_ms", validar_composicao({}, 2000))
+        for trocas in ([True], [-1], [2000], [500, 300], [400, 400], "400"):
+            with self.subTest(trocas=trocas), self.assertRaises(ValueError):
+                validar_composicao({"transitions_ms": trocas}, 2000)
+        comp["transitions_ms"] = [450, 1000]
+        with self.assertRaises(ValueError):
+            transicoes_em_quadros(comp, mantidos)
+
     def test_defaults_com_composicao_vazia(self):
         norm = validar_composicao({}, duracao_ms=10000)
         self.assertEqual(norm["output"], {"width": 1920, "height": 1080, "fps": 30})
@@ -110,6 +126,18 @@ class TestMapearEBlurs(unittest.TestCase):
         self.assertIn("overlay=100:50:enable='between(t,3.000,5.000)'", texto)
         self.assertNotIn("crop=50:20:10:10", texto)
 
+    def test_blurs_compartilham_entrada_apenas_em_tempos_disjuntos(self):
+        # O terceiro intervalo toca o primeiro no limite inclusivo após o corte.
+        blurs = [dict(x=0, y=0, w=80, h=40, start_ms=a, end_ms=b)
+                 for a, b in [(0, 1000), (3000, 4000), (2000, 2500)]]
+        linhas = filtro_blurs(blurs, "in", "out", [(0, 1000), (2000, 4000)])
+        self.assertEqual([l for l in linhas if "split=" in l], [
+            "[in]split=3[_blur_base_0][_blur_roi_0][_blur_roi_1]",
+            "[_blur_out_1]split=2[_blur_base_2][_blur_roi_2]",
+        ])
+        self.assertIn("[_blur_out_0][_blur_g_1]overlay", "\n".join(linhas))
+        self.assertTrue(linhas[-1].endswith("[out]"))
+
 
 class TestMontarVideoComposto(unittest.TestCase):
     def setUp(self):
@@ -151,6 +179,55 @@ class TestMontarVideoComposto(unittest.TestCase):
                 # O lado esquerdo da câmera aparece à direita no retrato espelhado.
                 self.assertGreater(pixels[(7 * 180 + 96) * 320 + 293], 200)
                 self.assertLess(pixels[(7 * 180 + 96) * 320 + 219], 20)
+
+    def test_fusao_com_coluna_lateral_preserva_duracao_e_tela(self):
+        tela, cam, saida = (self.tmp / nome for nome in ("tela.mp4", "cam.mp4", "out.mp4"))
+        _gerar_video(tela, "white", 2)
+        _gerar_video(cam, "black", 2)
+        comp = {
+            "output": {"width": 640, "height": 360, "fps": 30},
+            "cameras": [{"id": "cam", "path": str(cam)}],
+            "segments": [
+                {"start_ms": 0, "end_ms": 500, "layout": "fullscreen_cam", "camera": "cam"},
+                {"start_ms": 1000, "end_ms": 2000, "layout": "screen_pip", "camera": "cam",
+                 "pip_corner": "side_right", "pip_size": [120, 80]},
+            ],
+            "transitions_ms": [1000],
+        }
+        meta = {"fonte": str(tela), "video": 0, "duracao_ms": 2000}
+        montar_video_composto(meta, comp, [(500, 1000)], [(0, 500), (1000, 2000)],
+                              saida, self.tmp / "graph.ff", self.tmp, "libx264")
+        raw = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(saida), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+        ])
+        centro = raw[180*640+300::640*360]
+        self.assertEqual(len(centro), 45)
+        self.assertLess(centro[14], 10)
+        self.assertTrue(all(centro[i+1] > centro[i] for i in range(14, 20)))
+        self.assertGreater(centro[20], 245)
+        self.assertGreater(raw[(25*360+180)*640+469], 240)
+        self.assertLess(raw[(25*360+180)*640+550], 10)
+
+    def test_movimento_fora_das_fusoes_nao_atrasa(self):
+        tela, saida = self.tmp / "rampa.mp4", self.tmp / "out.mp4"
+        # A luminosidade identifica cada quadro, inclusive logo após uma troca.
+        ff("-f", "lavfi", "-i", "nullsrc=s=160x90:r=30:d=2",
+           "-vf", "geq=lum='24+3*N':cb=128:cr=128", "-c:v", "libx264", "-qp", 0, tela)
+        comp = {"output": {"width": 160, "height": 90, "fps": 30},
+                "transitions_ms": [500, 1400]}
+        meta = {"fonte": str(tela), "video": 0, "duracao_ms": 2000}
+        montar_video_composto(meta, comp, [], [(0, 2000)], saida,
+                              self.tmp / "graph.ff", self.tmp, "libx264")
+        raw = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(saida), "-vf", "extractplanes=y",
+            "-f", "rawvideo", "-"
+        ])
+        valores = raw[45*160+80::160*90]
+        self.assertEqual(len(valores), 60)
+        for i, valor in enumerate(valores):
+            em_fusao = 15 <= i <= 19 or 42 <= i <= 46
+            alvo = 24 + 3*i - (7.5 if em_fusao else 0)
+            self.assertAlmostEqual(valor, alvo, delta=2, msg=f"quadro {i}")
 
     def test_desfoque_de_camera_com_referencia_apenas_de_audio(self):
         audio, cam, saida = self.tmp / "audio.wav", self.tmp / "cam.mp4", self.tmp / "saida.mp4"

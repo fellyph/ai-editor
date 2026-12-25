@@ -19,16 +19,21 @@ python3 editor.py revisar "$montagem"
 
 A revisão local sincroniza texto, marcadores e vídeo. As notas ficam em `review-notes.json`. Exporte as decisões em JSON ou salve alterações validadas em `decisoes.json`. Gere e apresente o plano atualizado para aprovação. Use Ctrl+C para encerrar o servidor. Proteja a prévia da fonte em `_technical/`, que pode conter informações privadas.
 
+Para tutoriais em paisagem, use `"preview_height": 480` na raiz de [composition.json](.agents/skills/edit-channel-video/references/composition.md#configure-the-first-assembly) antes de aprovar o plano. O comando `python3 editor.py sync projects/tutorial/work projects/tutorial/raw/camera.MP4` já inclui esse campo ao criar a configuração de um projeto Educational ou Dynamic. Para gravação só de tela, crie a configuração com esse campo. Projetos existentes mantêm a resolução configurada.
+
+Use 1920 × 1080 como grade de coordenadas em `output` e `overlays.json`. A primeira montagem é gerada em 854 × 480. O editor ajusta o tamanho do retrato e os desfoques e mantém o recorte de tela e a posição do rosto em pixels dos originais. O terminal informa o tempo de cada comando de processamento. Em `sync`, mostra também os tempos de extração e alinhamento do áudio.
+
 Depois da aprovação da montagem, use o [catálogo](.agents/skills/edit-channel-video/references/catalog.md) e o [exemplo de configuração](README.md#storyboard-and-incremental-rendering). Cada intervenção aceita `start` em segundos da montagem, `source_ms` em milissegundos da fonte ou `anchor_text` com uma frase única da transcrição aprovada. Escolha um único campo por intervenção. Defina `theme` como `default`, `terminal` ou `studio`.
 
 ```sh
 python3 editor.py storyboard "$montagem"
-python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental
-python3 editor.py finalizar "$montagem" "$visual"
+python3 editor.py efeitos "$montagem" --aprovar-montagem --incremental --uhd
+# Defina camada com o caminho do MOV indicado por efeitos.
+python3 editor.py finalizar "$montagem" "$camada" --camada-4k
 python3 editor.py qualidade "$montagem" "$final" --frames
 ```
 
-Confira `storyboard.html` antes de renderizar. Defina `visual` com o MP4 indicado por `efeitos` e `final` com o MP4 entregue. A renderização incremental reutiliza clipes transparentes verificados. Use `--uhd` para gerar o MOV 4K e passe esse arquivo a `finalizar --camada-4k`. Escolha sons opcionais na [biblioteca local](assets/sfx/index.html) com `sfx` e `sfx_db` (padrão −18 dB). Sem sons, o áudio aprovado é copiado. Peça a um revisor independente que confira os PNGs de `qc-frames/` e complete a revisão audiovisual antes da entrega.
+Confira `storyboard.html` antes de renderizar e defina `final` com o caminho do MP4 entregue. A renderização incremental reutiliza clipes transparentes verificados. O editor confere os originais e recompõe tela, câmeras, assinatura, desfoques e animações diretamente em 3840 × 2160, sem montagem Full HD intermediária. A prévia fornece os tempos e a narração aprovada. Escolha sons opcionais na [biblioteca local](assets/sfx/index.html) com `sfx` e `sfx_db` (padrão −18 dB). Peça a um revisor independente que confira os PNGs de `qc-frames/` e complete a revisão audiovisual antes da entrega.
 
 Na exportação 4K, o editor evita decodificar intervalos longos sem câmera, pula a ampliação da tela quando o apresentador ocupa todo o quadro e verifica quadros pretos durante a codificação. Para cenas personalizadas, preserve o MOV 4K e o JSON correspondente. Repita `finalizar --camada-4k` com o mesmo encoder após alterar apenas quebras de linha, idioma da legenda ou efeitos sonoros. O editor verifica os arquivos originais e a entrega anterior, copia a imagem e compara os dados e tempos de cada pacote H.264. A nova entrega passa por medições de áudio e sincronismo. Repetir um pedido idêntico retorna a entrega verificada.
 
@@ -36,11 +41,25 @@ Para validar uma otimização sem mudanças visuais, execute `python3 editor.py 
 
 ## Começar com uma gravação
 
-Abra esta pasta no seu agente de código e peça, por exemplo: *"Analise o vídeo em `/caminho/tutorial.mov` com o perfil Educational e me apresente o plano de cortes."* Para usar diretamente pelo terminal na raiz do projeto:
+A [skill de edição](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) pergunta antes de começar se o retrato lateral deve acompanhar o rosto e se haverá uma revisão dedicada de privacidade. As escolhas são independentes e valem para o projeto. Sem retrato lateral, só a pergunta de privacidade se aplica.
+
+- **Enquadramento fixo** usa um centro por câmera e dispensa o cálculo da trajetória. O rastreamento, quando solicitado, acompanha o rosto apenas no retrato lateral.
+- **Revisão de privacidade** inclui a busca por dados sensíveis na tela, na fala e nas legendas. Ao dispensá-la, você pode deixar dados expostos. O editor preserva as proteções existentes e sinaliza exposições percebidas durante a revisão normal.
+
+No terminal, este exemplo escolhe enquadramento fixo e revisão de privacidade. Ajuste cada opção com `sim` ou `nao`. Para gravar só a tela, omita `--cameras` e `--rastreamento-facial`.
 
 ```sh
-python3 editor.py analisar "/caminho/tutorial.mov" projects/tutorial/work --perfil Educational
+python3 editor.py analisar "/caminho/tutorial.mov" projects/tutorial/work --perfil Educational \
+  --cameras projects/tutorial/raw/camera.MP4 --rastreamento-facial nao --privacidade sim
 ```
+
+O comando registra as escolhas em `_technical/fonte.json` e no plano. A aplicação das escolhas visuais ocorre na etapa de composição da skill. O terminal continua aceitando análises sem essas opções. Ao retomar um projeto, reutilize o trabalho existente.
+
+### Análise em paralelo
+
+Informe todas as câmeras de uma vez. A transcrição, a busca de pausas, a verificação de integridade da fonte e a sincronização começam juntas. Os dados das câmeras ficam em `composition.json`. Use o comando separado `sync` se precisar sincronizar depois. A recuperação da fala aguarda a transcrição e as pausas. A verificação de cobertura dos desfoques, quando solicitada, depende dos cortes e dos enquadramentos.
+
+Consulte os tempos em `_technical/analysis-timings.json`. O total considera a sobreposição das etapas. Use `--sequencial` em caso de disputa pelo disco ou para comparar o desempenho. Veja as [medições na gravação completa](BENCHMARKS.md#parallel-plan-preparation).
 
 Mantenha os originais em `projects/<slug>/raw/`. A análise fica em `work/_technical/`, as revisões em `work/assemblies/<revisão>/` e as entregas em `deliveries/<hash>/` dentro da revisão. O editor continua lendo `_tecnico/`, `montagens/` e `entregas/` de projetos antigos. O relatório de versões inclui as duas estruturas.
 
@@ -63,6 +82,8 @@ Em análises novas, o editor salva a primeira passagem em `_technical/words-init
 Assista primeiro à gravação inteira. Pressione N para anotar. Em **Decisões**, confira trechos sobrepostos juntos e use **Ouvir junção** para simular cada corte na fonte. A busca do navegador é aproximada. Confira as emendas reais na montagem. Com uma decisão em foco, pressione C para cortar ou P para preservar, escreva a justificativa e salve. Use `revisar projects/tutorial/work --listar-janelas` para obter tempos e índices em JSON, a partir de zero. Ajuste a margem de cada lado com `--contexto-ms 2000`.
 
 ## Privacidade antes da montagem
+
+Use esta etapa para a revisão de privacidade solicitada. A escolha de pular a revisão dispensa a busca dedicada e a criação automática de novas máscaras.
 
 No macOS com Swift e AVFoundation, selecione na prévia uma região de alto contraste com pelo menos 30 pixels de largura. Em `work/_technical/privacy.json`, registre o tempo original em milissegundos e as coordenadas em pixels nativos da **tela já recortada**, antes da escala de saída. Inclua uma referência para cada posição horizontal, tamanho ou tema. Omita o conteúdo privado.
 
@@ -130,7 +151,7 @@ Para corrigir somente uma falha de mixagem, guarde o pacote anterior em uma past
 
 ## Efeitos visuais e animações com HyperFrames
 
-Após assistir e aprovar a primeira montagem, prepare a composição:
+Para cenas personalizadas em 4K, siga o [fluxo com camada transparente](.agents/skills/edit-channel-video/references/delivery.md#render-and-finalize). Os comandos abaixo servem para entregas na mesma resolução da montagem aprovada.
 
 ```sh
 montagem=projects/tutorial/work/assemblies/CODIGO_DA_REVISAO
@@ -163,7 +184,7 @@ O Higgsfield MCP é opcional e o uso de créditos depende de aprovação especí
 ## Assets do canal e gestão de versões
 
 - **Assinatura do canal:** guarde a animação oficial de abertura em `assets/` (ProRes 4444 com canal alfa).
-- **Privacidade e dados sensíveis:** aplique blur em e-mails pessoais, chaves de API, tokens e notificações privadas já na primeira exportação em FFmpeg (`montagem.mp4`), acompanhando rolagens e zooms.
+- **Privacidade** · Aplique as proteções previstas desde a primeira montagem e confira as máscaras durante rolagens e zooms.
 - **Janela de versões:** mantenha até três revisões por gravação e acompanhe o espaço em disco com:
 
 ```sh

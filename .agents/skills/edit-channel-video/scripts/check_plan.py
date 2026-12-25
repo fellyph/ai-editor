@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 
 from editor import carregar, carregar_composicao
 from editing.framing import mapear_intervalo
-from editing.plan import tempo, validar
+from editing.plan import opcoes_edicao, tempo, validar
 from editing.privacy import conferir, resumo
 
 
@@ -35,7 +35,7 @@ def review(work, referencias=None):
     if comp and comp["screen_crop"]:
         check_bounds(comp["screen_crop"], *meta["dimensoes"], "screen_crop")
 
-    rows = []
+    rows = opcoes_edicao(meta)
     removed = 0
     for start, end in cuts:
         rows.append(f"Cut {tempo(start)}–{tempo(end)} → {tempo(start - removed)}")
@@ -48,7 +48,9 @@ def review(work, referencias=None):
             intervals = mapear_intervalo(mask["start_ms"], mask["end_ms"], kept)
             times = ", ".join(f"{tempo(a)}–{tempo(b)}" for a, b in intervals)
             rows.append(f"blurs[{i}] → {times or 'removed by cuts'}")
-    if referencias is not None:
+    if meta.get("privacidade") is False:
+        rows.append("Varredura de referências desativada neste projeto.")
+    elif referencias is not None:
         result = conferir(work, meta, words, decisions, comp, referencias)
         rows.extend(resumo(result))
         if result["alerts"] or result["ausentes"]:

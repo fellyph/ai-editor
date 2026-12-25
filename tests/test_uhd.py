@@ -1,3 +1,4 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,50 @@ class TestUHD(unittest.TestCase):
         self.assertEqual(fx["overlays"][0]["zoom"], [1.2,600,800])
         self.assertEqual(comp["blurs"][0]["w"], 400)
         self.assertEqual(self.reg["composicao"]["blurs"][0]["w"], 200)
+
+    def test_previa_nao_arredonda_a_mascara_do_master(self):
+        from editing.framing import PREVIA, redimensionar_composicao, validar_composicao
+        origem = self.reg["composicao"]
+        origem.update(preview_height=480, screen_crop=dict(x=0, y=42, w=1920, h=1080),
+                      signature=dict(enabled=True))
+        origem["cameras"][0]["face_track_x"] = [[50, 1330], [750, 1430]]
+        origem["blurs"][0].update(x=1599, y=1037, w=321, h=43)
+        origem["segments"] = origem["segments"][1:]
+        self.reg["composicao"] = validar_composicao(origem, 1000)
+        previa = redimensionar_composicao(self.reg["composicao"], PREVIA)
+        master, _ = preparar_uhd(self.reg, self.spec)
+        for destino in (previa, master):
+            self.assertNotIn("preview_height", destino)
+            self.assertEqual(destino["screen_crop"], origem["screen_crop"])
+            self.assertEqual(destino["cameras"], self.reg["composicao"]["cameras"])
+            self.assertTrue(destino["signature"]["enabled"])
+        m = previa["blurs"][0]
+        self.assertEqual((m["x"]+m["w"], m["y"]+m["h"]), PREVIA)
+        self.assertLessEqual(m["x"], 1599*854/1920)
+        self.assertLessEqual(m["y"], 1037*480/1080)
+        self.assertTrue(all(m[c] % 2 == 0 for c in ("x", "y", "w", "h")))
+        self.assertEqual(master["blurs"][0], dict(origem["blurs"][0], x=3198, y=2074,
+                                                  w=642, h=86, sigma=40, reason=""))
+        with self.assertRaisesRegex(ValueError, "preview_height"):
+            validar_composicao(dict(origem, preview_height=720), 1000)
+
+    def test_imagem_da_tela_vem_do_original_e_audio_da_previa(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp)
+            base, layer, out, tela = (p/n for n in ("base.mp4", "alpha.mov", "out.mp4", "tela.mp4"))
+            ff("-f", "lavfi", "-i", "color=blue:s=854x480:r=10:d=0.6",
+               "-f", "lavfi", "-i", "anullsrc=d=0.6", "-c:a", "aac", base)
+            ff("-f", "lavfi", "-i", "color=red:s=640x360:r=10:d=1", tela)
+            ff("-f", "lavfi", "-i", "color=black@0:s=3840x2160:r=10:d=0.2,format=argb",
+               "-c:v", "qtrle", layer)
+            self.reg["fonte"]["fonte"] = str(tela)
+            self.reg["composicao"].update(preview_height=480, segments=[], cameras=[])
+            renderizar_uhd(self.reg, self.spec, p, base, layer, out, "por", p/"graph", "libx264")
+            self.assertIn("gblur=sigma=40", (p/"graph").read_text())
+            pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", out, "-vf", "scale=1:1",
+                                              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            self.assertEqual(len(pixels), 6 * 3)
+            self.assertTrue(all(r > 220 and b < 25 for r, b in zip(pixels[::3], pixels[2::3])))
 
     def test_comparacao_detecta_um_pixel_e_confere_todos_os_quadros(self):
         from editing.quality import comparar_video
