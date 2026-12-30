@@ -7,6 +7,8 @@ When editing or re-editing channel videos, use the [channel video editing skill]
 When creating or reviewing YouTube thumbnails, including standalone thumbnail requests, follow the [channel thumbnail guidelines](EDITING-GUIDE.md#13-youtube-thumbnails).
 
 - Treat source recordings (kept under `projects/<slug>/raw/`) as read-only media. Store analyses, `composition.json`, `overlays.json`, and builds under `projects/<slug>/work/` using `_technical/`, `assemblies/<revision>/` and nested `deliveries/<hash>/`. Read legacy `edicao/`, `_tecnico/`, `montagens/` and `entregas/` in place.
+- Use English folder names and lowercase hyphenated project slugs. Keep only reusable resources outside `projects/`. Store custom themes in the assembly's `graphics/` directory and recording-specific scripts and thumbnail work under `work/_technical/`.
+- Review the read-only report from `finalizar`. Complete the delivery QC checklist after the actual reviews and run `versoes` again. Report recoverable space and candidate paths. Only remove files with explicit user approval.
 - Use `editor.py` commands (`analisar`, `sync`, `plano`, `montar`, `efeitos`, `finalizar`, `qualidade`, `versoes`) instead of ad-hoc FFmpeg or HTML boilerplate.
 - Before proposing cuts, audit splices in audio and watch the screen recording across the relevant intervals. Compare transcript, audio, and visual state, and correct words and timestamps in `_technical/transcricao.json`. For retakes, keep the last complete, accurate take along with any unique information from earlier takes.
 - Document cut decisions, preserved pause reasons, and sensitive-data findings (without raw secrets). Present the updated plan and wait for explicit approval before executing the first assembly.

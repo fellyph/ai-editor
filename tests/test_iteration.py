@@ -107,6 +107,38 @@ class Ancoras(Pasta):
                 self.assertEqual(math.ceil(duracao*fps), n)
 
 
+class TemasLocais(Pasta):
+    def test_isola_revisoes_e_reserva_nomes_do_canal(self):
+        outra = self.rev.with_name("b")
+        for pasta in (self.rev, outra):
+            graphics = pasta/"graphics"
+            graphics.mkdir(parents=True)
+            (graphics/"lesson.css").write_text(f"/* {pasta.name} */")
+            for nome in ("default", "studio", "terminal"):
+                (graphics/f"{nome}.css").write_text("/* local */")
+                self.assertEqual(carregar_tema_css(nome, montagem=pasta), carregar_tema_css(nome))
+            self.assertEqual(carregar_tema_css("lesson", montagem=pasta),
+                             carregar_tema_css() + f"\n/* {pasta.name} */")
+        with self.assertRaises(ValueError):
+            carregar_tema_css("lesson")
+
+    def test_impede_caminhos_links_e_fechamento_do_estilo(self):
+        graphics = self.rev/"graphics"
+        graphics.mkdir()
+        externo = self.rev/"outside.css"
+        externo.write_text("/* fora */")
+        (graphics/"link.css").symlink_to(externo)
+        (graphics/"html.css").write_text("</StYle><script></script>")
+        for nome in ("../outside", str(externo.with_suffix("")), "link", "html", []):
+            with self.subTest(nome=nome), self.assertRaises(ValueError):
+                carregar_tema_css(nome, montagem=self.rev)
+        outra = self.rev.with_name("b")
+        outra.mkdir()
+        (outra/"graphics").symlink_to(self.rev, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            carregar_tema_css("outside", montagem=outra)
+
+
 class Player(Pasta):
     def setUp(self):
         super().setUp()
@@ -168,17 +200,27 @@ class Player(Pasta):
 
 class Previa480p(Pasta):
     def test_storyboard_e_camada_4k_a_partir_da_previa_480p(self):
+        from editor import efeitos
+
         video = self.rev/"montagem.mp4"
         ff("-f", "lavfi", "-i", "color=blue:s=854x480:r=30:d=1", video)
         salvar(self.rev/"registro.json", dict(mantidos=[[0, 1000]], sha256_montagem=assinatura(video)))
-        spec = dict(width=1920, height=1080, overlays=[dict(pill(start=.2), duration=.2,
-                                                           zoom=[1.15, 1320, 720])])
+        (self.rev/"graphics").mkdir()
+        css = ".card { --lesson: 42; }"
+        (self.rev/"graphics"/"lesson.css").write_text(css)
+        spec = dict(width=1920, height=1080, theme="lesson",
+                    overlays=[dict(pill(start=.2), duration=.2, zoom=[1.15, 1320, 720])])
         salvar(self.rev/"overlays.json", spec)
+        efeitos(SimpleNamespace(pasta=self.rev, overlays=None, camada=None, incremental=False,
+                                somente_camada=False, uhd=False, burn_subtitles=False))
+        self.assertIn(css, (self.rev/"hyperframes"/"index.html").read_text())
 
         def hf(*args):
             if args[0] == "--version":
                 return SimpleNamespace(stdout="0.9.107")
-            self.assertIn('data-width="1920" data-height="1080"', (args[1]/"index.html").read_text())
+            html = (args[1]/"index.html").read_text()
+            self.assertIn('data-width="1920" data-height="1080"', html)
+            self.assertIn(css, html)
             if args[0] == "snapshot":
                 args[-1].mkdir()
                 (args[1]/"0.png").rename(args[-1]/"at-0.3s.png")

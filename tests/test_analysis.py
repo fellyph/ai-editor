@@ -9,7 +9,63 @@ from unittest.mock import DEFAULT, patch
 
 import editor
 from editing.media import ler
+from editing.paths import assembly_roots, validate_new_work_dir
 from editing.plan import revisao_projeto
+
+
+class AnalysisPaths(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.repo = self.base / "repo"
+        self.project = self.repo / "projects" / "tutorial"
+        self.project.mkdir(parents=True)
+
+    def test_new_work_subprojects_legacy_alias_and_external_output(self):
+        alias = self.project.with_name("nome antigo")
+        alias.symlink_to(self.project.name, target_is_directory=True)
+        for path in (self.project / "work", self.project / "work/shorts/episode",
+                     alias / "work", self.base / "external"):
+            with self.subTest(path=path):
+                validate_new_work_dir(path, self.repo)
+                self.assertFalse(path.exists())
+
+    def test_only_new_work_trees_allow_analysis(self):
+        for path in ("assets/analysis", "editing/analysis", "projects/work", "projetos/demo/edicao",
+                     "projects/demo/raw/analysis", "projects/demo/work/../raw/analysis",
+                     "projects/demo/work/raw/analysis", "projects/demo/edicao"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "projects/<slug>/work"):
+                validate_new_work_dir(self.repo / path, self.repo)
+
+    def test_symlinks_cannot_redirect_analysis_outside_the_selected_work_tree(self):
+        work = self.project / "work"
+        work.mkdir()
+        for target in (self.project / "raw", self.base / "external", self.repo / "assets",
+                       self.repo / "projects/another/work"):
+            target.mkdir(parents=True)
+            link = work / target.name
+            link.symlink_to(target, target_is_directory=True)
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                validate_new_work_dir(link / "analysis", self.repo)
+        alias = self.base / "outside"
+        alias.symlink_to(self.project / "raw", target_is_directory=True)
+        with self.assertRaises(ValueError):
+            validate_new_work_dir(alias / "analysis", self.repo)
+        escaped = self.project.with_name("escaped")
+        escaped.symlink_to(self.base / "external", target_is_directory=True)
+        with self.assertRaises(ValueError):
+            validate_new_work_dir(escaped / "work", self.repo)
+        checkout = self.base / "checkout"
+        checkout.symlink_to(self.repo, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            validate_new_work_dir(checkout / "projects/escaped/work", self.repo)
+
+    def test_arbitrary_inventory_root_must_be_a_real_directory(self):
+        alias = self.base / "custom"
+        alias.symlink_to(self.project, target_is_directory=True)
+        self.assertEqual(assembly_roots(alias), [])
+        self.assertEqual(assembly_roots(self.project), [self.project])
 
 
 class Analise(unittest.TestCase):
@@ -40,6 +96,15 @@ class Analise(unittest.TestCase):
         with patch("sys.argv", argv), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             editor.main()
         return work
+
+    def test_nova_analise_valida_destino_antes_de_processar_a_fonte(self):
+        with patch.object(editor, "RAIZ", self.root):
+            with self.assertRaisesRegex(SystemExit, "projects/<slug>/work"):
+                self.analisar("projects/demo/raw/analysis")
+            editor.sondar.assert_not_called()
+            self.assertFalse((self.root / "projects").exists())
+            work = self.analisar("projects/demo/work")
+            self.assertTrue((work / "_technical/fonte.json").is_file())
 
     def test_quatro_tarefas_concorrentes_e_resultado_identico_ao_sequencial(self):
         barreira = threading.Barrier(4, timeout=5)

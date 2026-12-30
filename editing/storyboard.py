@@ -44,7 +44,8 @@ def storyboard(args):
             fundos.append(f'<img class="clip" src="{i}.png" data-start="{item["start"]}" '
                           f'data-duration="{item["duration"]}" data-track-index="0" '
                           f'style="position:absolute;inset:0;width:100%;height:100%">')
-        html = gerar_composicao_html(w, h, float(ref["duration"]), None, overlays_spec=spec, fundos=fundos)
+        html = gerar_composicao_html(w, h, float(ref["duration"]), None, overlays_spec=spec,
+                                     fundos=fundos, montagem=args.pasta)
         chave = revisao([reg["sha256_montagem"], html, spec])
         saida = pasta/"storyboards"/chave
         if not saida.exists():

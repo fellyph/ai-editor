@@ -11,7 +11,7 @@ For new landscape tutorials, use **plan approval → optimized 854 × 480 assemb
 
 ## Start at the requested stage
 
-- **New recording** — Identify the screen capture, narration track, camera clips and project. Use `projects/<slug>/raw/` for originals and `projects/<slug>/work/` for all working files. Leave originals supplied elsewhere in place.
+- **New recording** — Identify the screen capture, narration track, camera clips and project. Use lowercase English folder names with hyphens, including the project slug. Use `projects/<slug>/raw/` for originals and `projects/<slug>/work/` for all working files. Leave originals supplied elsewhere in place. Keep only reusable channel assets and templates outside `projects/`. Store one-off CSS in `$montage/graphics/`, scripts and thumbnail work in `$work/_technical/`.
 - **Resume or review** — Locate the requested revision and inspect its `registro.json`, `plano-aprovado.md` and `qualidade.md`. Respect legacy `edicao/` or `projetos/` layouts. Read existing `_tecnico/`, `montagens/` and `entregas/` in place. Create new folders only with English names. For a review, report findings with timestamps and the checks actually performed. A review, version check or copy request needs no export.
 - **Revision** — Use the specified approved base. Keep its cuts, narration and timing for visual changes. For changes to cuts, captions, framing or privacy, compare the working files with the approved record first. Update the plan for changes to assembly inputs. For effects alone, reuse the approved montage.
 - **YouTube copy** — Go directly to [YouTube copy](#youtube-copy).
@@ -134,7 +134,9 @@ Read `qualidade.md` and record manual results there. For another export run `pyt
 
 ## Versions and disk space
 
-Run `python3 editor.py versoes "$work/assemblies"` when planning if either assembly folder exists and after each export. The command also includes legacy revisions. A montage and its nested deliveries count as one revision. Use temporary space for experiments and avoid duplicate exports. Record the approved base for each visual revision. At three revisions, report the oldest candidate and estimated recoverable space. Above three, list all videos older than the newest three. **Delete only files explicitly authorized by the user.** Protect sources, assets, plans, transcripts and compositions used by retained revisions.
+Run `python3 editor.py versoes "$work/assemblies"` when planning if either assembly folder exists, after assembly and after completing final QC. `finalizar` prints a read-only check on export and on UHD reuse. Complete the checklist in the delivery's `qualidade.md` only after the actual reviews. Then rerun `versoes` to check the receipts and estimate recoverable space.
+
+Count a montage and its nested deliveries as one revision, including legacy folders. At three revisions, flag the oldest for review. Above three, flag those older than the newest three. Record the approved base for each visual revision. Report only the verified review proxy and complete QC frame packages listed by the command as cleanup candidates. Removing a package also removes its frame index and affects links from review notes. Preserve originals, approved montages, delivery folders, captions, reports, plans, transcripts, graphics, storyboards and HyperFrames layers, including MOVs in the cache. **Delete only files explicitly authorized by the user.**
 
 ## YouTube copy
 
