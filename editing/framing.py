@@ -614,18 +614,29 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         ])
         pos_tela = selecionar + ",".join(cadeia_tela)
         v_idx = meta["video"]
-        if len(mantidos) == 1:
-            a, b = mantidos[0]
+        # A tela e a fusão precisam começar no mesmo quadro. Ao zerar os
+        # PTS de um corte fracionário, a próxima página pode aparecer um
+        # quadro antes. Arredonde também as trocas no relógio da montagem.
+        trechos_tela = []
+        for a, b in mantidos:
+            inicio = a
+            for ms in norm.get("transitions_ms", []):
+                if (ms-inicio)*fps >= 1000 and (b-ms)*fps >= 1000:
+                    trechos_tela.append((inicio, ms))
+                    inicio = ms
+            trechos_tela.append((inicio, b))
+        if len(trechos_tela) == 1:
+            a, b = trechos_tela[0]
             filtros.append(
                 f"[0:{v_idx}]trim=start={segundos(a)}:end={segundos(b)},"
                 f"{ajustar_quadros(0, b-a)},{pos_tela}[v_scr_raw]"
             )
         else:
-            split_pads = "".join(f"[t_in_{i}]" for i in range(len(mantidos)))
-            filtros.append(f"[0:{v_idx}]split={len(mantidos)}{split_pads}")
+            split_pads = "".join(f"[t_in_{i}]" for i in range(len(trechos_tela)))
+            filtros.append(f"[0:{v_idx}]split={len(trechos_tela)}{split_pads}")
             concat_in = []
             pos = 0
-            for i, (a, b) in enumerate(mantidos):
+            for i, (a, b) in enumerate(trechos_tela):
                 filtros.append(
                     f"[t_in_{i}]trim=start={segundos(a)}:end={segundos(b)},"
                     f"{ajustar_quadros(pos, pos+b-a)}[t_tr_{i}]"
@@ -634,7 +645,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
                 concat_in.append(f"[t_tr_{i}]")
             filtros.append(
                 "".join(concat_in)
-                + f"concat=n={len(mantidos)}:v=1:a=0,settb=1/{fps},setpts=N,{pos_tela}[v_scr_raw]"
+                + f"concat=n={len(trechos_tela)}:v=1:a=0,settb=1/{fps},setpts=N,{pos_tela}[v_scr_raw]"
             )
         filtros.extend(filtro_blurs(norm["blurs"], "v_scr_raw", "v_screen", mantidos=mantidos))
 

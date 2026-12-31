@@ -208,6 +208,25 @@ class TestMontarVideoComposto(unittest.TestCase):
         self.assertGreater(raw[(25*360+180)*640+469], 240)
         self.assertLess(raw[(25*360+180)*640+550], 10)
 
+    def test_corte_fracionario_nao_antecipa_a_tela_antes_da_fusao(self):
+        tela, saida = self.tmp / "troca.mp4", self.tmp / "out.mp4"
+        ff("-f", "lavfi", "-i", "color=black:s=160x90:r=30:d=2",
+           "-vf", "drawbox=c=white:t=fill:enable='gte(t,0.8)'", "-c:v", "libx264", tela)
+        meta = {"fonte": str(tela), "video": 0, "duracao_ms": 2000}
+        comp = {"output": {"width": 160, "height": 90, "fps": 30},
+                "transitions_ms": [800]}
+        # A primeira imagem branca cai em 682 ms, no quadro 21 da montagem.
+        montar_video_composto(meta, comp, [(0, 118)], [(118, 2000)], saida,
+                              self.tmp / "graph.ff", self.tmp, "libx264")
+        raw = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(saida), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+        ])
+        centro = raw[45*160+80::160*90]
+        self.assertEqual(len(centro), 57)
+        self.assertLess(max(centro[:21]), 10)
+        self.assertTrue(all(centro[i+1] > centro[i] for i in range(20, 26)))
+        self.assertGreater(min(centro[26:]), 245)
+
     def test_movimento_fora_das_fusoes_nao_atrasa(self):
         tela, saida = self.tmp / "rampa.mp4", self.tmp / "out.mp4"
         # A luminosidade identifica cada quadro, inclusive logo após uma troca.
