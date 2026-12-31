@@ -257,11 +257,16 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertIn("Olá pessoal.", html_com_legenda)
 
         # 4. finalizar embute legendas mov_text com language=por e default=1
-        _rodar_cli("finalizar", montagem_dir, mp4)
+        entrega = _rodar_cli("finalizar", montagem_dir, mp4)
+        self.assertIn("manual QC pending", entrega.stdout)
+        self.assertIn("No cleanup candidates.", entrega.stdout)
         deliveries = list((montagem_dir / "deliveries").iterdir())
         self.assertEqual(len(deliveries), 1)
         final_mp4 = deliveries[0] / "final.mp4"
         self.assertTrue(final_mp4.is_file())
+        recibo = ler(deliveries[0] / "delivery.json")
+        self.assertEqual(recibo["sha256_video"], assinatura(final_mp4))
+        self.assertEqual(recibo["sha256_montagem"], assinatura(mp4))
 
         probe_final = sondar(final_mp4)
         sub_streams = [s for s in probe_final["streams"] if s["codec_type"] == "subtitle"]
@@ -291,6 +296,9 @@ class TestCLIEndToEnd(unittest.TestCase):
             check=True,
         )
         self.assertEqual(res_wrapper.stdout, res_versoes.stdout)
+
+        (deliveries[0] / "qualidade.md").write_text(qc_final.replace("[ ]", "[x]"))
+        self.assertIn("1 verified delivery", _rodar_cli("versoes", projeto / "assemblies").stdout)
 
         # A mesma revisão em pastas legadas não deve gerar outra cópia.
         (projeto / "_technical").rename(projeto / "_tecnico")
@@ -339,7 +347,8 @@ class TestCLIEndToEnd(unittest.TestCase):
         ff("-f", "lavfi", "-i", "color=red@0.7:s=3840x2160:r=10:d=0.2,format=argb",
            "-c:v", "qtrle", camada)
         args = ("finalizar", pasta, camada, "--camada-4k", "--encoder", "libx264")
-        _rodar_cli(*args)
+        self.assertIn("manual QC pending", _rodar_cli(*args).stdout)
+        self.assertIn("manual QC pending", _rodar_cli(*args).stdout)
         final, = pasta.glob("deliveries/*/final.mp4")
         self.assertEqual(set(projeto.rglob("*.mp4")), {previa, final})
         v, _, subs = sondar(final)["streams"]

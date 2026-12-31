@@ -18,7 +18,8 @@ from editing.media import (ENCODERS, assinatura, assinatura_pcm, audio_editado, 
                            medir, normalizar_e_montar, salvar, sondar, transcrever, video_editado)
 from editing.motion import grade_efeitos
 from editing.overlays import gerar_composicao_html
-from editing.paths import ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir
+from editing.paths import (ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir,
+                           validate_new_work_dir)
 from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relatorio, revisao,
                           revisao_projeto, validar)
 from editing.quality import comparar_video, dimensoes, extrair_quadros, relatorio_qc
@@ -28,7 +29,7 @@ from editing.review import janelas_revisao, revisar
 from editing.storyboard import storyboard
 from editing.sound import misturar, preparar_sons
 from editing.sync import sincronizar_cameras
-from editing.versions import relatorio_versoes
+from editing.versions import relatorio_pos_entrega, relatorio_versoes
 
 RAIZ = Path(__file__).resolve().parent
 
@@ -48,6 +49,7 @@ def carregar_composicao(pasta, duracao_ms):
 
 def preparar(args):
     inicio = perf_counter()
+    validate_new_work_dir(args.pasta, RAIZ)
     fonte, modelo = args.video.resolve(strict=True), args.modelo.resolve(strict=True)
     if not math.isfinite(args.limiar_db) or args.limiar_db >= 0:
         raise ValueError("--limiar-db precisa ser um número finito negativo.")
@@ -314,7 +316,7 @@ def efeitos(args):
     cues = reg["legendas"] if args.burn_subtitles else None
     conteudo = gerar_composicao_html(
         w, h, dur, video_src="montagem.mp4",
-        legendas_cues=cues, overlays_spec=overlays_spec,
+        legendas_cues=cues, overlays_spec=overlays_spec, montagem=args.pasta,
     )
     if saida.exists():
         # Não sobrescrever alterações manuais nem os arquivos das entregas anteriores.
@@ -413,6 +415,7 @@ def finalizar(args):
                         for nome in ("legendas.srt", "legendas.vtt"))):
                 raise ValueError("A entrega UHD existente está incompleta ou foi modificada.")
             print(f"Entrega UHD existente verificada em {pasta.resolve()}.")
+            print(relatorio_pos_entrega(args.pasta), end="")
             return
     elif sons:
         codigo = revisao([reg["sha256_montagem"], codigo, args.idioma_legenda, sons])
@@ -459,13 +462,16 @@ def finalizar(args):
         medida = None
         if args.camada_4k:
             pcm_final = pool.submit(assinatura_pcm, final)
-            salvar(pacote/"exportacao-4k.json", dict(
-                revisao=reg["revisao"], sha256_video=assinatura(final), output=comp["output"],
-                imagem=chave, pretos=controle["pretos"],
-                legendas={nome: assinatura(pacote/nome) for nome in ("legendas.srt", "legendas.vtt")}))
+        recibo_final = dict(
+            revisao=reg.get("revisao", args.pasta.name), sha256_montagem=reg["sha256_montagem"],
+            sha256_video=assinatura(final),
+            legendas={nome: assinatura(pacote/nome) for nome in ("legendas.srt", "legendas.vtt")})
+        if args.camada_4k:
+            recibo_final.update(output=comp["output"], imagem=chave, pretos=controle["pretos"])
             medida = medicao.result()
             if pcm_final.result() != medida["sha256_pcm"]:
                 raise ValueError("As amostras ou os tempos do áudio UHD mudaram na cópia.")
+        salvar(pacote/("exportacao-4k.json" if args.camada_4k else "delivery.json"), recibo_final)
         (pacote/"qualidade.md").write_text(
             relatorio_qc(final, reg["fonte"], reg["decisoes"], reg["mantidos"],
                          reg["legendas"], composicao=comp, escuros=controle.get("pretos"), medida=medida),
@@ -476,6 +482,7 @@ def finalizar(args):
             raise ValueError("A cópia do vídeo UHD alterou os pacotes ou os tempos.")
         pacote.rename(saida)
     print(f"Versão final com {len(sons)} efeito(s) de som e relatório em {saida.resolve()}.")
+    print(relatorio_pos_entrega(args.pasta), end="")
 
 
 def versoes(args):
@@ -564,9 +571,9 @@ def main():
     p.add_argument("--contexto-ms", type=int, default=2000, help="margem de cada lado da decisão")
     p.add_argument("--listar-janelas", action="store_true", help="listar tempos e índices em JSON sem abrir o vídeo")
     p.set_defaults(func=revisar)
-    p = sub.add_parser("versoes", help="listar revisões de vídeo e sugerir limpeza de disco")
+    p = sub.add_parser("versoes", help="conferir entregas e estimar a limpeza sem apagar arquivos")
     p.add_argument("pasta", type=Path, help="diretório assemblies da gravação")
-    p.add_argument("--limite", type=int, default=3, help="limite de revisões mantidas (padrão: 3)")
+    p.add_argument("--limite", type=int, default=3, help="limiar para o aviso de revisões antigas (padrão: 3)")
     p.set_defaults(func=versoes)
     args = parser.parse_args()
     inicio = perf_counter()

@@ -19,9 +19,26 @@ The CLI records these optional choices (`sim` or `nao`) in `_technical/fonte.jso
 
 Source hashing, transcription, silence detection and camera sync run concurrently. Speech recovery waits for the transcript and pauses. Supply all cameras in one command. See `_technical/analysis-timings.json` for start offsets and elapsed times. Use `--sequencial` to compare performance or reduce disk contention. See [parallel plan preparation](BENCHMARKS.md#parallel-plan-preparation).
 
-Recommended project layout: keep untouched source recordings in `projects/<slug>/raw/` and point `editor.py` at `projects/<slug>/work/` (which holds `_technical/`, `decisoes.json`, optional `composition.json`, `plano.md`, and `assemblies/`). The final path argument to `analisar` must be a new folder. Use `--idioma en` for English or `--idioma auto` for automatic detection (default: Portuguese). For files with multiple audio tracks, pick the track to transcribe and export using `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is used as the assembly base.
+Use `--idioma en` for English or `--idioma auto` for automatic detection. The default is Portuguese. For files with multiple audio tracks, select one with `--audio 0`, `--audio 1`, etc. The first video stream containing motion footage is the assembly base.
 
-New revisions go to `work/assemblies/<revision>/` and final exports to `deliveries/<hash>/` inside that revision. Existing `_tecnico/`, `montagens/` and `entregas/` directories remain readable in place. The version report includes both layouts.
+### Project folders
+
+Use English folder names and lowercase hyphenated slugs such as `screen-tutorial`. Keep reusable code, tests, documentation, models, channel assets and shared themes outside `projects/`. Store everything specific to a recording in its project. Git ignores `projects/`, so include it in your media backups.
+
+```text
+projects/<slug>/
+├── raw/                         Original recordings, read-only
+└── work/                        Decisions, composition and plan
+    ├── _technical/              Analysis, review proxy, scripts and thumbnail work
+    └── assemblies/<revision>/   Approved montage, record, captions and overlays.json
+        ├── graphics/            Custom CSS and editable artwork
+        ├── hyperframes/         Composition, layers and cache
+        ├── storyboards/         Overlay previews
+        ├── qc-frames/           Inspection frames and indexes
+        └── deliveries/<hash>/   Final MP4, subtitles, receipt and QC report
+```
+
+In this repository, `analisar` requires a new `projects/<slug>/work` folder or a new subfolder such as `work/shorts`. External destinations remain supported. Leave existing sources and legacy `projetos/`, `edicao/`, `_tecnico/`, `montagens/` and `entregas/` paths in place. Approved records can refer to their exact locations.
 
 ### Multi-Camera Sync & Framing (`composition.json`)
 
@@ -138,7 +155,9 @@ For an audio-only retry after a failed mix, keep the previous package in a separ
 
 ### Storyboard and incremental rendering
 
-After the first assembly is approved, put `overlays.json` in its directory. See the [catalog](.agents/skills/edit-channel-video/references/catalog.md) for all six built-ins. Themes are `default`, `terminal` and `studio`. Each item takes one timing field. `start` is in post-cut seconds, `source_ms` is in original milliseconds, and `anchor_text` locates a unique phrase in the revision-verified working transcript. The last two project through kept intervals. Resolve a missing, repeated or removed anchor before rendering. Reuse the original spec across revisions and keep durations in seconds.
+After the first assembly is approved, put `overlays.json` in its directory. See the [catalog](.agents/skills/edit-channel-video/references/catalog.md) for all six built-ins. Choose `default` or a [shared theme](editing/templates/themes/). For a custom theme save `graphics/lesson.css` beside the assembly's `overlays.json` and set `"theme": "lesson"`. Shared names take precedence. The storyboard, HTML preview and incremental render all read the same local file. Use regular files and keep paths out of the theme name.
+
+Each item takes one timing field. `start` is in post-cut seconds, `source_ms` is in original milliseconds, and `anchor_text` locates a unique phrase in the revision-verified working transcript. The last two project through kept intervals. Resolve a missing, repeated or removed anchor before rendering. Reuse the original spec across revisions and keep durations in seconds.
 
 ```json
 {
@@ -223,11 +242,20 @@ Higgsfield MCP is optional and credit usage requires explicit approval for each 
 
 - **Channel signature:** place the official transparent opening animation in `assets/` (ProRes 4444 with alpha).
 - **Privacy** · Apply planned masks from the first assembly and verify coverage during scrolling and zooms.
-- **Rolling version window:** keep up to three revisions per recording and inspect disk usage (including `hyperframes/` renders, deduplicating hardlinks) with:
+
+### Post-export cleanup checks
+
+`finalizar` prints a read-only report on export and on verified UHD reuse. After the audiovisual and independent reviews, complete the checklist in the delivery's `qualidade.md` and rerun the report.
 
 ```sh
 python3 editor.py versoes projects/tutorial/work/assemblies
 ```
+
+The inventory includes legacy folders and counts hardlinks once per revision. At three revisions the report flags the oldest for review. Above three it flags the revisions older than the newest three. Adjust this reminder with `--limite`.
+
+Cleanup checks run even for one revision. They require a recorded review and matching SHA-256 hashes for the assembly, final MP4 and both subtitles for every delivery of that revision. Keep `delivery.json` for same-size exports and `exportacao-4k.json` for UHD. An incomplete or unverifiable delivery blocks suggestions for that revision.
+
+Only the reproducible review proxy and complete, verified `qc-frames/<hash>/` packages count toward recoverable space. Removing a package also removes its index and breaks review links until you regenerate it with `qualidade --frames`. Preserve originals, approved montages, deliveries, project files, storyboards and HyperFrames layers, including cached MOVs. **Nothing is deleted automatically.** Each removal requires explicit approval.
 
 ## Dependencies
 

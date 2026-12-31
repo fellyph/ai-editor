@@ -1,6 +1,8 @@
 # HyperFrames catalog
 
-Use one idea per beat. Match the slide and keep the side camera, controls and bottom subtitle area clear. Name the top-level CSS theme `default`, `terminal` (monospaced green) or `studio` (indigo and amber). Use short, spoken wording.
+Use one idea per beat. Match the slide and keep the side camera, controls and bottom subtitle area clear. Use short, spoken wording.
+
+Set `theme` to a shared name such as `default`, `terminal` (monospaced green) or `studio` (indigo and amber). For a custom theme save `$montage/graphics/lesson.css` and set `"theme": "lesson"` in `overlays.json`. Use a regular file and a distinct name. Shared names take precedence. Keep project files and symlinks out of `editing/templates/themes/`.
 
 | Type | When to use it | Required content |
 |---|---|---|

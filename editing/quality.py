@@ -18,6 +18,7 @@ def dimensoes(video):
 
 
 DETECTOR = "blackdetect=d=0:pix_th=0.1"
+DECISAO_EDITORIAL = "Resolver as ocorrências acima e registrar a decisão editorial."
 
 
 def intervalos_pretos(log):
@@ -132,7 +133,7 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
         linhas.append("- [ ] Confirmar que dados sensíveis (e-mails pessoais, chaves, tokens, notificações) estão desfocados na imagem e ausentes do áudio e das legendas.")
     else:
         linhas.append("- [ ] Conferir as proteções já previstas e registrar exposições percebidas durante a revisão normal.")
-    linhas.append("- [ ] Resolver as ocorrências acima e registrar a decisão editorial.")
+    linhas.append(f"- [ ] {DECISAO_EDITORIAL}")
     return "\n".join(linhas)+"\n"
 
 
@@ -187,6 +188,12 @@ def amostras(reg, tempos, spec=None):
     return [{"frame": n, "ms": round(tempos[n], 3), "motivos": pontos[n]} for n in sorted(pontos)]
 
 
+def chave_quadros(sha, codigo, frames):
+    """O nome do PNG só é atribuído depois de escolhidos os pontos de revisão."""
+    eventos = [{k: v for k, v in f.items() if k != "png"} for f in frames]
+    return revisao([sha, codigo, eventos, DETECTOR])
+
+
 def extrair_quadros(pasta, video, reg, spec=None):
     """Extrai em uma única decodificação, sem arredondar os cortes para o keyframe."""
     pts = executar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -198,7 +205,7 @@ def extrair_quadros(pasta, video, reg, spec=None):
     sha = assinatura(video)
     root = pasta/"qc-frames"
     root.mkdir(exist_ok=True)
-    destino = root/revisao([sha, reg["revisao"], frames, DETECTOR])
+    destino = root/chave_quadros(sha, reg["revisao"], frames)
     for i, frame in enumerate(frames, 1):
         frame["png"] = f"{i:04}.png"
     if destino.exists():

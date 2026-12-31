@@ -149,7 +149,7 @@ def camada_incremental(pasta, video, spec, uhd=False):
     for item in spec["overlays"]:
         n = round(item["duration"]*fps)
         dur = float(n/fps)
-        html = gerar_composicao_html(w, h, dur, video_src=None, overlays_spec=dict(
+        html = gerar_composicao_html(w, h, dur, video_src=None, montagem=pasta, overlays_spec=dict(
             spec, overlays=[dict(item, start=0, duration=dur)]))
         chave = revisao([html, versao, str(fps), escala, n])
 

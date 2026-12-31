@@ -23,7 +23,9 @@ Para tutoriais em paisagem, use `"preview_height": 480` na raiz de [composition.
 
 Use 1920 × 1080 como grade de coordenadas em `output` e `overlays.json`. A primeira montagem é gerada em 854 × 480. O editor ajusta o tamanho do retrato e os desfoques e mantém o recorte de tela e a posição do rosto em pixels dos originais. O terminal informa o tempo de cada comando de processamento. Em `sync`, mostra também os tempos de extração e alinhamento do áudio.
 
-Depois da aprovação da montagem, use o [catálogo](.agents/skills/edit-channel-video/references/catalog.md) e o [exemplo de configuração](README.md#storyboard-and-incremental-rendering). Cada intervenção aceita `start` em segundos da montagem, `source_ms` em milissegundos da fonte ou `anchor_text` com uma frase única da transcrição aprovada. Escolha um único campo por intervenção. Defina `theme` como `default`, `terminal` ou `studio`.
+Depois da aprovação da montagem, use o [catálogo](.agents/skills/edit-channel-video/references/catalog.md) e o [exemplo de configuração](README.md#storyboard-and-incremental-rendering). Cada intervenção aceita `start` em segundos da montagem, `source_ms` em milissegundos da fonte ou `anchor_text` com uma frase única da transcrição aprovada. Escolha um único campo por intervenção.
+
+Use `default` ou um [tema compartilhado](editing/templates/themes/). Para um tema exclusivo do vídeo, salve `graphics/lesson.css` dentro da montagem e defina `"theme": "lesson"` em `overlays.json`. Os nomes compartilhados têm prioridade. O storyboard, a prévia HTML e a renderização incremental usam o mesmo arquivo local. Use um arquivo regular, sem link simbólico, e informe apenas o nome do tema.
 
 ```sh
 python3 editor.py storyboard "$montagem"
@@ -49,7 +51,7 @@ A [skill de edição](.agents/skills/edit-channel-video/SKILL.md#ask-before-edit
 No terminal, este exemplo escolhe enquadramento fixo e revisão de privacidade. Ajuste cada opção com `sim` ou `nao`. Para gravar só a tela, omita `--cameras` e `--rastreamento-facial`.
 
 ```sh
-python3 editor.py analisar "/caminho/tutorial.mov" projects/tutorial/work --perfil Educational \
+python3 editor.py analisar projects/tutorial/raw/screen.mkv projects/tutorial/work --perfil Educational \
   --cameras projects/tutorial/raw/camera.MP4 --rastreamento-facial nao --privacidade sim
 ```
 
@@ -61,9 +63,28 @@ Informe todas as câmeras de uma vez. A transcrição, a busca de pausas, a veri
 
 Consulte os tempos em `_technical/analysis-timings.json`. O total considera a sobreposição das etapas. Use `--sequencial` em caso de disputa pelo disco ou para comparar o desempenho. Veja as [medições na gravação completa](BENCHMARKS.md#parallel-plan-preparation).
 
-Mantenha os originais em `projects/<slug>/raw/`. A análise fica em `work/_technical/`, as revisões em `work/assemblies/<revisão>/` e as entregas em `deliveries/<hash>/` dentro da revisão. O editor continua lendo `_tecnico/`, `montagens/` e `entregas/` de projetos antigos. O relatório de versões inclui as duas estruturas.
+### Pastas do projeto
 
-O último argumento de caminho precisa ser uma pasta nova. A gravação original permanece intacta onde já está. Use `--idioma en` para inglês ou `--idioma auto` para detecção automática (padrão: português). Em arquivos com várias faixas de áudio, selecione a mixagem que deseja transcrever e exportar com `--audio 0`, `--audio 1` etc. A primeira trilha de vídeo com imagens em movimento é usada como base da montagem.
+Use nomes de pastas em inglês, em minúsculas e com hífens, como `screen-tutorial`. Fora de `projects/`, mantenha o código reutilizável, testes, documentação, modelos, recursos do canal e temas compartilhados. Guarde o material de cada gravação no próprio projeto. Inclua `projects/` no backup das mídias, pois o Git ignora essa pasta.
+
+```text
+projects/<slug>/
+├── raw/                         Gravações originais, somente leitura
+└── work/                        Decisões, composição e plano
+    ├── _technical/              Análise, prévia, scripts e miniatura
+    └── assemblies/<revision>/   Montagem aprovada, registro, legendas e overlays.json
+        ├── graphics/            CSS e artes editáveis da revisão
+        ├── hyperframes/         Composição, camadas e cache
+        ├── storyboards/         Prévias dos efeitos
+        ├── qc-frames/           Quadros de controle e índices
+        └── deliveries/<hash>/   MP4 final, legendas, recibo e relatório de qualidade
+```
+
+Dentro do repositório, `analisar` exige uma pasta nova em `projects/<slug>/work` ou uma subpasta nova, como `work/shorts`. Os destinos externos continuam disponíveis. Preserve originais existentes e caminhos antigos como `projetos/`, `edicao/`, `_tecnico/`, `montagens/` e `entregas/`. Os registros aprovados podem depender desses caminhos.
+
+### Idioma e perfil
+
+Use `--idioma en` para inglês ou `--idioma auto` para detecção automática. O padrão é português. Em arquivos com várias faixas de áudio, selecione a mixagem que deseja transcrever e exportar com `--audio 0`, `--audio 1` etc. A primeira trilha de vídeo com imagens em movimento é usada como base da montagem.
 
 | Perfil | Pausa mínima candidata | Respiro total na emenda |
 |---|---:|---:|
@@ -164,13 +185,13 @@ npx hyperframes@0.9.107 preview
 A composição inclui uma cópia da montagem e legendas posicionadas na linha do tempo. Ajuste o posicionamento em `index.html` para manter livres as áreas importantes da interface e adicione títulos, apontadores de comandos/códigos, listas progressivas, destaques nos slides ou zooms em sincronia com a narração. Para exportar, execute na pasta da composição na taxa de quadros da fonte:
 
 ```sh
-npx hyperframes@0.9.107 render --fps 30 --output versao-com-efeitos.mp4
+npx hyperframes@0.9.107 render --fps 30 --output version-with-effects.mp4
 ```
 
 De volta à raiz do projeto, finalize a composição visual. Este passo combina a imagem renderizada com a faixa AAC aprovada, preservando a mixagem mesmo quando o HyperFrames converte uma gravação mono para estéreo (use em composições que conservam os tempos da montagem):
 
 ```sh
-python3 editor.py finalizar "$montagem" "$montagem/hyperframes/versao-com-efeitos.mp4"
+python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
 
 O vídeo final, as legendas e o relatório de qualidade ficam em uma pasta nova dentro de `deliveries/`. Para medir outro MP4, inclusive uma exportação com nova mixagem intencional, execute:
@@ -185,11 +206,20 @@ O Higgsfield MCP é opcional e o uso de créditos depende de aprovação especí
 
 - **Assinatura do canal:** guarde a animação oficial de abertura em `assets/` (ProRes 4444 com canal alfa).
 - **Privacidade** · Aplique as proteções previstas desde a primeira montagem e confira as máscaras durante rolagens e zooms.
-- **Janela de versões:** mantenha até três revisões por gravação e acompanhe o espaço em disco com:
+
+### Checagem de limpeza após a entrega
+
+`finalizar` exibe um relatório somente de leitura ao exportar ou reutilizar a entrega UHD verificada. Após a revisão audiovisual e a conferência independente, marque os itens concluídos em `qualidade.md` da entrega e rode o relatório novamente.
 
 ```sh
 python3 editor.py versoes projects/tutorial/work/assemblies
 ```
+
+O inventário inclui as pastas antigas e conta arquivos com links físicos uma vez por revisão. Ao atingir três revisões, o relatório sinaliza a mais antiga para conferência. Acima disso, sinaliza as anteriores às três mais recentes. Ajuste esse aviso com `--limite`.
+
+A checagem de limpeza funciona desde a primeira revisão. Ela exige revisão registrada e confere os hashes SHA-256 da montagem, do MP4 final e das duas legendas de cada entrega. Guarde o recibo `delivery.json` nas exportações com a resolução da montagem e `exportacao-4k.json` nas UHD. Se faltar uma entrega completa e verificável, a revisão fica sem sugestões.
+
+Só entram na estimativa a prévia da fonte que pode ser recriada e os pacotes completos e verificados de `qc-frames/<hash>/`. Remover um pacote também remove o índice e interrompe os links do relatório até recriá-lo com `qualidade --frames`. Preserve originais, montagens aprovadas, entregas, arquivos do projeto, storyboards e camadas do HyperFrames, inclusive os MOVs no cache. **Nada é apagado automaticamente.** Cada remoção exige autorização explícita.
 
 ## Dependências
 

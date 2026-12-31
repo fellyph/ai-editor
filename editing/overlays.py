@@ -430,14 +430,28 @@ def renderizar_clips_overlay(spec: dict[str, Any], track_index: int = 3) -> str:
     return "\n".join(clips)
 
 
-def carregar_tema_css(theme="default") -> str:
+def carregar_tema_css(theme="default", *, montagem: Path | None = None) -> str:
+    """Reserva os nomes compartilhados e limita o CSS local à revisão escolhida."""
     css = TEMA_CSS_PATH.read_text(encoding="utf-8")
     if theme == "default":
         return css
-    temas = {p.stem: p for p in (TEMA_CSS_PATH.parent/"themes").glob("*.css")}
+    pastas = [TEMA_CSS_PATH.parent / "themes"]
+    if montagem is not None and not montagem.is_symlink():
+        pastas.append(montagem / "graphics")
+    temas = {}
+    for pasta in pastas:
+        if pasta.is_symlink():
+            continue
+        # A chave do JSON só seleciona um arquivo listado, nunca compõe um caminho.
+        for arquivo in pasta.glob("*.css"):
+            if not arquivo.is_symlink() and arquivo.is_file():
+                temas.setdefault(arquivo.stem, arquivo)
     if not isinstance(theme, str) or theme not in temas:
         raise ValueError(f"Tema desconhecido. Escolha default, {', '.join(sorted(temas))}.")
-    return css + "\n" + temas[theme].read_text(encoding="utf-8")
+    extra = temas[theme].read_text(encoding="utf-8")
+    if "</style" in extra.casefold():
+        raise ValueError("O tema CSS não pode encerrar o bloco de estilos do HTML.")
+    return css + "\n" + extra
 
 
 def _renderizar_legendas(legendas_cues: list[Any]) -> str:
@@ -467,6 +481,8 @@ def gerar_composicao_html(
     legendas_cues: list[Any] | None = None,
     overlays_spec: dict[str, Any] | None = None,
     fundos: list[str] | None = None,
+    *,
+    montagem: Path | None = None,
 ) -> str:
     w = _validar_int_positivo(largura, "largura")
     h = _validar_int_positivo(altura, "altura")
@@ -475,7 +491,7 @@ def gerar_composicao_html(
     # cria um quadro extra. Conserve a fração abaixo do limite do próximo quadro.
     tempo_raiz = (f"{math.floor(dur * 1_000_000)/1_000_000:.6f}"
                   if video_src is None else f"{dur:.3f}")
-    tema_css = carregar_tema_css((overlays_spec or {}).get("theme", "default"))
+    tema_css = carregar_tema_css((overlays_spec or {}).get("theme", "default"), montagem=montagem)
     partes_tracks = list(fundos or [])
     if video_src is None:
         tema_css += "\nhtml, body, main { background: transparent; }"
