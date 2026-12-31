@@ -40,6 +40,30 @@ function playWindow(w, splice){
   });
 }
 $('#continuous').onclick=cancelWindow;
+$('#phone').onclick=() => {
+  const enabled=player.classList.toggle('phone');
+  $('#phone').setAttribute('aria-pressed',String(enabled));
+};
+let reviewTrack;
+$('#captions').onclick=() => {
+  if(!reviewTrack){
+    reviewTrack=player.addTextTrack('subtitles','Revisão');
+    for(const [a,b,text] of state.cues){
+      const escaped=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      reviewTrack.addCue(new VTTCue(a/1000,b/1000,escaped));
+    }
+  }
+  const enabled=reviewTrack.mode!=='showing';
+  if(enabled){
+    for(const track of player.textTracks){
+      if(['subtitles','captions'].includes(track.kind)) track.mode='disabled';
+    }
+  }
+  reviewTrack.mode=enabled ? 'showing' : 'disabled';
+};
+player.textTracks.onchange=() => {
+  $('#captions').setAttribute('aria-pressed',String(reviewTrack?.mode==='showing'));
+};
 player.onplaying=checkWindow;
 player.onseeked=checkWindow;
 player.onended=cancelWindow;
@@ -80,6 +104,7 @@ function notes(){
 }
 function draw(){
   $('#mode').textContent = state.montada ? 'Montagem · tempo após cortes' : 'Fonte · tempo original';
+  $('#captions').hidden=!state.montada || !state.cues.length || !window.VTTCue;
   for(const [a,,text] of state.cues) jump($('#transcript'),a,text);
   for(const [ms,label] of state.efeitos) jump($('#fx'),ms,label);
   if(!state.efeitos.length) add($('#fx'),'p','Nenhum efeito planejado.');

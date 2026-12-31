@@ -39,6 +39,8 @@ python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Edu
   --cameras projects/tutorial/raw/camera.MP4 --rastreamento-facial nao --privacidade sim
 ```
 
+When a duration is specified, pass `--duracao-alvo-ms` for that clip and check the difference in the plan. Use repeated `--termo-legenda` options for public names to keep together. If advising on capture, check small labels at phone size and dismiss floating player controls before recording.
+
 ### Prepare the plan in parallel
 
 - Supply **all cameras once**. The editor runs source hashing, transcription, pause detection and camera sync concurrently. It stores sync results in `composition.json`. Inspect offsets, drift, correlation and warnings. Avoid repeating `sync`. The flags record the choices in `_technical/fonte.json` and the plan. The later visual passes still require the editor's attention.
@@ -50,7 +52,7 @@ python3 editor.py analisar projects/tutorial/raw/screen.mkv "$work" --perfil Edu
 
 Check the start, middle and end against audio immediately. For new analyses, add public project terms with `--vocabulario "Antigravity CLI, GitHub"`. Keep `_technical/words-initial.json` local. Inspect every interval in `_technical/recovery.json` and both boundaries. The editor retries long markers, gaps and stretched words with non-silent audio. Verify proposed words in `transcricao.json` and resolve failed or uncertain intervals manually. Check real music, typing and quiet on-screen actions. Use `--sem-recuperacao` for a single-pass baseline. Never overwrite manual decisions or an approved transcript with a fresh analysis.
 
-Run `python3 editor.py revisar "$work"` for local playback, synchronized words, timestamped notes and cut toggles. Reopen with `"$montage"` or a delivery directory for post-cut timing. A save changes only working decisions. Re-run the checks and approval flow after every change. Notes stay local and must omit private values. Whisper uses GPU acceleration when available and retries on CPU. Use `--cpu` to force CPU transcription.
+Run `python3 editor.py revisar "$work"` for local playback, synchronized words, timestamped notes and cut toggles. Reopen with `"$montage"` or a delivery directory for post-cut timing. A save changes only working decisions. Re-run the checks and approval flow after every change. Notes stay local and must omit private values. Whisper switches to CPU for the rest of the analysis on a recognized GPU initialization or allocation error. Check `whisper` in the analysis timings and use `--cpu` for explicit CPU runs. For a difficult opening with a long pause, try `--reiniciar-apos-pausa` on a separate analysis. Check both sides of the restart and all recovery intervals before using the transcript.
 
 First watch and listen continuously with markers, including material outside suggestions. Press N to take a timestamped note. In Decisões use grouped windows for follow-up checks. Each candidate keeps its own index, decision and rationale. Use C or P with a decision focused, then enter its justification. Use Ouvir junção to preview a single splice and check it again on the rendered montage. `revisar "$work" --listar-janelas` prints only timing and indices. The default `--contexto-ms 2000` applies on each side.
 
@@ -109,6 +111,8 @@ montage="$work/assemblies/$rev"
 
 Reuse an existing matching assembly. Verify the 854 × 480 review file, cuts, narration, framing and masks. Check fine details against the originals. Complete [quality control](#quality-control) and deliver links to `montagem.mp4`, `legendas.srt`, `legendas.vtt` and `qualidade.md`. Keep `registro.json` and `plano-aprovado.md` with the revision.
 
+Use the player’s 360 px preview and review captions to check vertical titles, line breaks and face clearance. Review the strongest lean in fixed framing and both sides of each camera transition. Validate the planned screen zooms against protected UI. For approved timing and line-break revisions pass `--legendas-revisadas` to `finalizar` with an SRT that preserves every approved word. See the [caption and screen zoom workflow](../../../README.md#caption-timing-mobile-review-and-screen-zooms).
+
 **Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. After approval, follow [HyperFrames and delivery](references/delivery.md) on this same revision. Render the graphics with `efeitos --aprovar-montagem --incremental --uhd` and pass the MOV to `finalizar --camada-4k`. Never rerun `montar` just to increase resolution or use the preview as a picture source. Space interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
 
 ### Optional 3D animation
@@ -127,6 +131,7 @@ python3 editor.py qualidade "$montage" "$video" --frames
 
 Read `qualidade.md` and record manual results there. For another export run `python3 editor.py qualidade "$montage" "$video"` with `video` set to the exported MP4. This prints a report. Automatic measurements leave audiovisual checks open.
 
+- Check every rapid or short caption in context. Review each screen zoom at entry, hold, pan and exit with masks and portrait visible. Use `qualidade --guia-silencioso` only for a requested silent voice-over guide.
 - Verify resolution, aspect ratio, separate track start times and durations, sync within the reported tolerance, loudness near −14 LUFS and true peak at or below −1 dBTP. Investigate black frames and pauses above threshold.
 - Listen across every splice and watch lip sync, UI continuity and results. Check subtitle wording, timing and readability. Verify the approved audio is unchanged on visual revisions. For requested SFX mixes, listen to each cue against the original narration and recheck AAC loudness, true peak and sync.
 - Inspect signature entrance, full banner and exit. Compare full-screen shots with the uncropped camera source, including the chin and headroom. Check camera switches, side-camera face position and orientation, effect entrances and exits, the frame before the closing switch, the first closing frame and the last frame.

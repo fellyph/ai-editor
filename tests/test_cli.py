@@ -311,6 +311,45 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertFalse((projeto / "assemblies").exists())
         self.assertFalse((legacy / "deliveries").exists())
 
+        # Um novo agrupamento muda a entrega, preservando montagem, áudio e palavras.
+        revisado = self.tmp/"legenda.srt"
+        revisado.write_text("1\n00:00:00,150 --> 00:00:03,800\nOlá pessoal.\nVamos testar.\n")
+        _rodar_cli("finalizar", legacy, legacy/"montagem.mp4", "--legendas-revisadas", revisado)
+        nova = next(d for d in (legacy/"deliveries").iterdir() if d.is_dir())
+        self.assertEqual((nova/"legendas.srt").read_bytes(), revisado.read_bytes())
+        self.assertIn("Olá pessoal.\nVamos testar.", (nova/"legendas.vtt").read_text())
+        self.assertTrue(ler(nova/"delivery.json")["srt_revisado"])
+        self.assertEqual(assinatura_pcm(legacy/"montagem.mp4"), assinatura_pcm(nova/"final.mp4"))
+        self.assertIn("Legendas · 1 entrada.", _rodar_cli("qualidade", legacy, nova/"final.mp4").stdout)
+
+    def test_zoom_sem_arte_e_revisao_de_legenda_reutilizam_imagem_uhd(self):
+        from editing.uhd import pacotes_video
+
+        tela = self.tmp/"tela.mp4"
+        _criar_video_sintetico(tela, 320, 180, 4, fps=10)
+        work = self._preparar_projeto_sintetico(tela)
+        salvar(work/"composition.json", dict(output=dict(fps=10), preview_height=480))
+        rev = _extrair_revisao(_rodar_cli("plano", work).stdout)
+        _rodar_cli("montar", work, "--aprovar", rev, "--encoder", "libx264")
+        pasta = work/"assemblies"/rev
+        zoom = [[300, 1, .2, .5], [800, 2, .2, .5], [1600, 1, .2, .5]]
+        salvar(pasta/"overlays.json", dict(overlays=[], screen_zooms=[zoom]))
+        _rodar_cli("storyboard", pasta)
+        self.assertIn("Zoom de tela", (pasta/"storyboard.html").read_text())
+        erro = _rodar_cli("finalizar", pasta, pasta/"montagem.mp4", check=False)
+        self.assertIn("--camada-4k", erro.stderr)
+        args = ("finalizar", pasta, "--camada-4k", "--encoder", "libx264")
+        _rodar_cli(*args)
+        primeira = next((pasta/"deliveries").iterdir())
+        srt = self.tmp/"revisada.srt"
+        srt.write_text("1\n00:00:00,100 --> 00:00:03,700\nOlá pessoal.\nVamos testar.\n")
+        nova = _rodar_cli(*args, "--legendas-revisadas", srt)
+        self.assertIn("Reutilizando vídeo UHD", nova.stdout)
+        segunda = next(p for p in (pasta/"deliveries").iterdir() if p != primeira)
+        self.assertEqual(pacotes_video(primeira/"final.mp4"), pacotes_video(segunda/"final.mp4"))
+        self.assertEqual((segunda/"legendas.srt").read_bytes(), srt.read_bytes())
+        self.assertIn("Legendas · 1 entrada.", _rodar_cli("qualidade", pasta, segunda/"final.mp4").stdout)
+
     def test_montagem_480p_e_final_dos_originais_sem_base_hd(self):
         fonte = self.tmp / "tela.mp4"
         _criar_video_sintetico(fonte, 640, 420, 4, fps=10)

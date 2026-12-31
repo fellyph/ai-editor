@@ -5,6 +5,7 @@ import wave
 from pathlib import Path
 
 from .media import reconhecer, salvar
+from .speech import FalhaWhisper, SessaoWhisper
 
 
 def _marcador(texto):
@@ -62,7 +63,7 @@ def blocos(palavras, pausas, duracao):
             yield leitura, inicio, fim
 
 
-def _ler_bloco(src, pasta, a, b, modelo, idioma, cpu, vocabulario):
+def _ler_bloco(src, pasta, a, b, modelo, idioma, cpu, vocabulario, sessao):
     wav = pasta/"voz.wav"
     src.setpos(a*16)
     with wave.open(str(wav), "wb") as trecho:
@@ -71,7 +72,7 @@ def _ler_bloco(src, pasta, a, b, modelo, idioma, cpu, vocabulario):
     extras = ["-mc", "0", "-nf", "-bs", "2"]
     if vocabulario:
         extras.extend(["--prompt", vocabulario])
-    saida = reconhecer(wav, pasta/"trecho", modelo, idioma, cpu, extras)
+    saida = reconhecer(wav, pasta/"trecho", modelo, idioma, cpu, extras, sessao=sessao)
     return [dict(texto=p["texto"], inicio_ms=a+p["inicio_ms"], fim_ms=min(b, a+p["fim_ms"]))
             for p in saida if 0 <= p["inicio_ms"] < b-a]
 
@@ -91,9 +92,10 @@ def _agrupar_instantaneas(palavras):
     return resultado
 
 
-def recuperar(tecnico, palavras, pausas, duracao, modelo, idioma, cpu, vocabulario=""):
+def recuperar(tecnico, palavras, pausas, duracao, modelo, idioma, cpu, vocabulario="", sessao=None):
     """Mantém o original em disco e gera propostas apenas na análise nova."""
     salvar(tecnico/"words-initial.json", palavras)
+    sessao = sessao or SessaoWhisper()
     relatorio = []
     resultado = _agrupar_instantaneas(palavras)
     with wave.open(str(tecnico/"voz-16k.wav"), "rb") as src:
@@ -106,8 +108,10 @@ def recuperar(tecnico, palavras, pausas, duracao, modelo, idioma, cpu, vocabular
                 continue
             try:
                 with tempfile.TemporaryDirectory(dir=tecnico) as tmp:
-                    novos = _ler_bloco(src, Path(tmp), leitura, b, modelo, idioma, cpu, vocabulario)
-            except (ValueError, KeyError, OSError):
+                    novos = _ler_bloco(src, Path(tmp), leitura, b, modelo, idioma, cpu, vocabulario, sessao)
+            except FalhaWhisper:
+                raise
+            except (ValueError, KeyError):
                 registro["estado"] = "falha"
                 continue
             # Um marcador longo pode atravessar blocos. Preservar as partes

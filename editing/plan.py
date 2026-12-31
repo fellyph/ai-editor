@@ -4,6 +4,9 @@ import json
 import re
 import textwrap
 
+from .captions import LARGURA, legendas, validar_termos
+from .framing import mapear_intervalo, zooms_montagem
+
 PERFIS = {"Educational": (600, 200), "Dynamic": (400, 150), "Reels": (250, 120)}
 
 
@@ -59,6 +62,9 @@ def intervalo(registro, duracao, vazio=False):
 
 def validar(meta, palavras, itens, aprovar=False):
     duracao = meta["duracao_ms"]
+    validar_termos(meta.get("termos_legenda", ()))
+    if "duracao_alvo_ms" in meta and (type(meta["duracao_alvo_ms"]) is not int or meta["duracao_alvo_ms"] <= 0):
+        raise ValueError("duracao_alvo_ms deve ser um inteiro positivo.")
     for campo in ("reduzir_eco", "rastreamento_facial", "privacidade"):
         if campo in meta and not isinstance(meta[campo], bool):
             raise ValueError(f"{campo} deve ser um booleano.")
@@ -117,13 +123,30 @@ def opcoes_edicao(meta):
     return opcoes
 
 
-def relatorio(meta, itens, cortes, revisao):
+def _conferencias_visuais(comp, mantidos):
+    for i, curva in enumerate(zooms_montagem(comp, mantidos), 1):
+        a, b = curva[0][0], curva[-1][0]
+        yield f"- {tempo(a)} – {tempo(b)} · zoom de tela {i} até {max(p[1] for p in curva):g}×."
+    for chave, nome in (("segments", "enquadramento"), ("blurs", "proteção")):
+        for i, trecho in enumerate(comp.get(chave, []), 1):
+            layout = " · " + trecho["layout"] if "layout" in trecho else ""
+            for a, b in mapear_intervalo(trecho["start_ms"], trecho["end_ms"], mantidos):
+                yield f"- {tempo(a)} – {tempo(b)} · {nome} {i}{layout}."
+    for ms in comp.get("transitions_ms", []):
+        for a, _ in mapear_intervalo(ms, ms+1, mantidos):
+            yield f"- {tempo(a)} · transição de tela."
+
+
+def relatorio(meta, itens, cortes, revisao, comp=None, mantidos=()):
     duracao = meta["duracao_ms"]
     removido = sum(b-a for a,b in cortes)
     linhas = ["# Plano de edição", "", f"Perfil {meta['perfil']} · revisão `{revisao}`",
               "", f"Original **{tempo(duracao)}** · após os cortes selecionados "
               f"**{tempo(duracao-removido)}** · redução **{100*removido/duracao:.2f}%**.",
               ""]
+    if alvo := meta.get("duracao_alvo_ms"):
+        delta = duracao-removido-alvo
+        linhas.extend([f"Meta do clipe · {tempo(alvo)} · diferença de {delta:+d} ms.", ""])
     for opcao in opcoes_edicao(meta):
         linhas.extend([opcao, ""])
     if meta.get("reduzir_eco") is True:
@@ -140,39 +163,42 @@ def relatorio(meta, itens, cortes, revisao):
         linhas.append("| " + " | ".join(s.replace("|", "／").replace("\n", " ") for s in celulas) + " |")
     if not itens:
         linhas.append("\nNenhum candidato identificado.")
+    if comp and (pontos := sorted(_conferencias_visuais(comp, mantidos))):
+        linhas.extend(["", "## Conferência visual após os cortes", "",
+                       "Conferir a legibilidade da interface, os limites das máscaras e a posição "
+                       "do rosto em movimento antes de aprovar a montagem.", "", *pontos])
     return "\n".join(linhas) + "\n"
 
 
-def legendas(palavras, mantidos):
+def ler_srt_revisado(arquivo, original, duracao_ms):
+    """Permite reagrupar a fala sem substituir ou omitir o texto aprovado."""
+    def instante(valor):
+        tempo = re.fullmatch(r"(\d{2,}):([0-5]\d):([0-5]\d),(\d{3})", valor)
+        if not tempo:
+            raise ValueError(f"Tempo SRT inválido em {arquivo.name}.")
+        h, m, s, ms = map(int, tempo.groups())
+        return ((h*60 + m)*60 + s)*1000 + ms
+
     cues = []
-    idx = 0
-    deslocado = 0
-    for a,b in mantidos:
-        grupo = None
-        while idx < len(palavras) and palavras[idx]["inicio_ms"] < b:
-            p = palavras[idx]
-            idx += 1
-            if p["inicio_ms"] < a:
-                continue
-            ini, fim = deslocado+p["inicio_ms"]-a, deslocado+p["fim_ms"]-a
-            texto = p["texto"].strip()
-            if (grupo is None or ini-grupo[1] > 600 or fim-grupo[0] > 4500 or
-                    len(grupo[2])+len(texto) >= 70):
-                grupo = [ini, fim, texto]
-                cues.append(grupo)
-            else:
-                grupo[1] = fim
-                grupo[2] += ("" if re.match(r"^[.,;:!?]", texto) else " ") + texto
-            if re.search(r"[.!?…]$", texto):
-                grupo = None
-        deslocado += b-a
+    for bloco in arquivo.read_text(encoding="utf-8-sig").strip().split("\n\n"):
+        linhas = bloco.splitlines()
+        if len(linhas) < 3 or not linhas[0].isdigit() or linhas[1].count(" --> ") != 1:
+            raise ValueError(f"Bloco SRT inválido em {arquivo.name}.")
+        a, b = map(instante, linhas[1].split(" --> "))
+        texto = "\n".join(linhas[2:])
+        if not texto.strip() or not (0 <= a < b <= duracao_ms) or (cues and a < cues[-1][1]):
+            raise ValueError(f"Intervalo ou texto inválido na legenda {linhas[0]}.")
+        cues.append([a, b, texto])
+    if " ".join(c[2] for c in cues).split() != " ".join(c[2] for c in original).split():
+        raise ValueError("O texto da legenda revisada difere da montagem aprovada.")
     return cues
 
 
-def exportar_legendas(pasta, cues):
+def exportar_legendas(pasta, cues, *, preservar_linhas=False):
     srt, vtt = [], ["WEBVTT\n"]
     for i,(a,b,txt) in enumerate(cues,1):
-        texto = textwrap.fill(txt, width=38, break_long_words=False, break_on_hyphens=False)
+        texto = txt if preservar_linhas or "\n" in txt else textwrap.fill(
+            txt, width=LARGURA, break_long_words=False, break_on_hyphens=False)
         srt.append(f"{i}\n{tempo(a, ',')} --> {tempo(b, ',')}\n{texto}\n")
         vtt.append(f"{tempo(a)} --> {tempo(b)}\n{texto}\n")
     (pasta / "legendas.srt").write_text("\n".join(srt), encoding="utf-8")
