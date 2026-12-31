@@ -5,7 +5,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-from .framing import GRADE, PREVIA
+from .framing import GRADE, GRADE_VERTICAL, PREVIA
 from .media import assinatura, codificar, executar, ff, ler, salvar, sondar
 from .overlays import gerar_composicao_html, validar_overlays
 from .plan import revisao
@@ -130,8 +130,9 @@ def camada_incremental(pasta, video, spec, uhd=False):
         ref = grade_efeitos(ref, spec)
     fps = Fraction(ref["avg_frame_rate"])
     w, h = ref["width"], ref["height"]
-    if uhd and (w, h) != GRADE:
-        raise ValueError("Use uma montagem 480p ou 1080p e a grade 1920 × 1080 para efeitos 4K.")
+    if uhd and (w, h) not in (GRADE, GRADE_VERTICAL):
+        raise ValueError("Use a grade 1920 × 1080 ou 1080 × 1920 para efeitos 4K.")
+    resolucao = "portrait-4k" if (w, h) == GRADE_VERTICAL else "4k"
     escala = 2 if uhd else 1
     def validar_alfa(v, n):
         if (v["width"], v["height"]) != (w*escala, h*escala) or Fraction(v["avg_frame_rate"]) != fps:
@@ -156,7 +157,7 @@ def camada_incremental(pasta, video, spec, uhd=False):
         def render(destino):
             (destino.parent/"index.html").write_text(html, encoding="utf-8")
             hyperframes("render", destino.parent, "--fps", fps, "--format", "mov",
-                        *(["--resolution", "4k"] if uhd else []), "--output", destino)
+                        *(["--resolution", resolucao] if uhd else []), "--output", destino)
 
         mov, novo = _cache_mov(cache, chave, render, lambda v: validar_alfa(v, n))
         novos += novo

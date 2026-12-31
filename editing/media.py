@@ -199,14 +199,22 @@ def codificar(saida, encoder, *args, crf=18, preset="fast", apos_saida=()):
               saida, *apos_saida)
 
 
-def video_editado(meta, cortes, saida, graph, encoder="auto"):
+def video_editado(meta, cortes, saida, graph, encoder="auto", *, transicoes=(), raiz=None):
+    from .approved_transitions import FPS_MOV, conferir_transicoes, sobrepor
+
+    if transicoes:
+        duracao = meta["duracao_ms"] - sum(b-a for a, b in cortes)
+        conferir_transicoes(transicoes, raiz, FPS_MOV, [(0, duracao)])
     filtro = "null"
     if cortes:
         retirar = "+".join(f"gte(t,{segundos(a)})*lt(t,{segundos(b)})" for a,b in cortes)
         deslocar = "+".join(f"gte(T,{segundos(b)})*{segundos(b-a)}" for a,b in cortes)
         filtro = f"select='not({retirar})',setpts='PTS-({deslocar})/TB'"
-    graph.write_text(f"[0:{meta['video']}]{filtro}[v]")
-    codificar(saida, encoder, "-i", meta["fonte"], "-/filter_complex", graph, "-map", "[v]",
+    entradas = ["-i", meta["fonte"]]
+    filtros = [f"[0:{meta['video']}]{filtro}[v]"]
+    imagem = sobrepor(entradas, filtros, "v", transicoes, raiz, meta["dimensoes"]) if transicoes else "v"
+    graph.write_text(";\n".join(filtros))
+    codificar(saida, encoder, *entradas, "-/filter_complex", graph, "-map", f"[{imagem}]",
               "-fps_mode", "vfr")
 
 

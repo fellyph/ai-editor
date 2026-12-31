@@ -8,3 +8,13 @@ modelos/*.part
 projects/
 projetos/
 .impeccable/
+
+# Local channel identity and artwork
+/assets/branding/
+/assets/design-system/
+/assets/transitions/
+/assets/channel-signature-*.mov
+/assets/labels/
+
+# Local copies of third-party license pages
+/assets/music/licenses/

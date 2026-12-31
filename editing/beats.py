@@ -59,7 +59,8 @@ def carregar_beats(pasta, reg, arquivo=None, *, obrigatorio=False):
         tecnico = technical_dir(pasta.parent.parent)
         palavras = ler(tecnico/"transcricao.json")
         # A transcrição de trabalho pode ter sido revisada desde a montagem.
-        if revisao_projeto(reg["fonte"], palavras, reg["decisoes"], reg.get("composicao")) != reg["revisao"]:
+        if revisao_projeto(reg["fonte"], palavras, reg["decisoes"], reg.get("composicao"),
+                           reg.get("transicoes")) != reg["revisao"]:
             raise ValueError("Transcrição diferente da aprovada. Use source_ms ou restaure a revisão.")
     resolvido = resolver(spec, reg["mantidos"], palavras)
     zooms_montagem(reg.get("composicao"), reg["mantidos"], resolvido)

@@ -18,6 +18,24 @@ Measure the rightmost text, diagrams, footer and cursor positions after cropping
 
 Only when the user selected tracking, add `"face_track_x": [[10000, 2020], [12000, 2200]]` to that camera using measured positions. Points pair ascending source screen milliseconds with the horizontal face center in original camera pixels. The renderer interpolates between points during `screen_pip`. Smooth small movements, preview both extremes and check the framing across cuts. Keep the vertical center in `face_center`.
 
+## Save and configure channel assets
+
+Follow the [setup answers](../SKILL.md#set-up-channel-assets) independently for the design system, transitions and opening name label. Keep reusable media under `assets/`. Preserve originals and previously approved files. If a target is occupied, resolve the conflict before replacing it.
+
+- **Create and save** — Use the [channel identity answers](../SKILL.md#channel-identity-for-hyperframes) to build the requested animations locally in HyperFrames. Share palette, typography, shapes and motion timing across assets. Preserve spelling, accents and capitalization in the label and any named transition. Use the channel name as the default label text. Reserve name text for designs that call for it. These reusable MOVs are independent of the later project overlays. Paid generation still needs separate authorization.
+- **Use my file** — Inspect the supplied file and copy or adapt it to the relevant destination below. Reuse an existing compatible file in place whenever possible.
+- **Continue without** — Skip creation. For an edit, set `"signature": {"enabled": false}` for a skipped label or `"channel_transitions": {"enabled": false}` for a skipped library. If only one transition is missing, keep the others and use `effect: "none"` at the affected splices. Preserve the project's other settings.
+
+For a new design system, save an editable guide in `assets/design-system/<channel-slug>/README.md`. Describe color roles and HEX values, font families and fallbacks, sizes, spacing, contrast, subtitle clearance and motion timing. Include an example title and transition treatment for the chosen aspect ratio. Put reusable CSS variables in `tokens.css` beside the guide. When the creator supplies a design system, read it in place and preserve its source. Use it for artwork and project themes. Keep one-off theme files under the assembly’s `graphics/`.
+
+When saving a design system or custom artwork, record the reusable choices in `assets/branding/<channel-slug>.json` for the skill. Store `channel_name`, optional `label_text`, `colors` with the chosen roles and HEX values, `visual_style` with typography and motion preferences, and the relative path to the design guide if present. Update only the matching channel and keep one-off project changes separate. The skill reads this profile when authoring artwork. The editor uses the rendered files.
+
+Save the opening label as `assets/channel-signature-<channel-slug>.mov` and set `signature.path` to that file in the project. Use eight seconds of transparent animation, with the name at the lower left above the subtitle area. Match the intended presenter or channel before reusing a label. For a wide label in a portrait video, set `signature.full_width_crop` to an object with `x`, `y`, `w` and `h` in original label pixels. Measure the full animated bounds first. This crops only the artwork and scales it to the output width above the subtitle area. Keep the full camera frame.
+
+Save only the requested transitions as silent ProRes 4444 MOVs with alpha at 60 fps. Use `assets/transitions/16x9/` for 1920 × 1080 and `assets/transitions/9x16/` for 1080 × 1920. Keep the editable HyperFrames files in `assets/transitions/source/<channel-slug>/`. The library, channel profile and design system stay local. Follow the filenames printed by the inventory and the [clip durations](#screen-changes-and-camera-transitions). Cover the cut at the midpoint and leave both ends transparent.
+
+Recheck saved files with the inventory and preview the animation over contrasting backgrounds. Verify the name, palette, legibility, motion, transparency, timing and safe area in each requested format. Configure the working composition before `plano` and reuse the choices on later revisions. Keep standalone setup independent of project creation.
+
 ## Configure the first assembly
 
 For a new landscape project keep a single 1920 × 1080 coordinate grid in `output` and set top-level `preview_height` to 480 before plan approval. A new `sync` configuration sets this for tutorials. For screen-only work create the composition explicitly. Keep the same grid, frame rate, masks and camera timing through delivery. The grid defines positions only. No Full HD assembly is needed.
@@ -47,7 +65,7 @@ Adapt this example for a 60-second recording, a 1920 × 1120 screen and a separa
 }
 ```
 
-- Use even output dimensions. Relative asset paths resolve from the repository root. Overlay the [official alpha signature](../../../../assets/channel-signature-fellyph-cintra.mov) once, bottom left, from the first **montage** frame for eight seconds. Keep narration immediate and subtitle space clear. Check the input for an existing signature. When rebuilding from unsigned originals, include the signature even if the previous output was signed.
+- Use even output dimensions. Relative asset paths resolve from the repository root. When enabled, overlay the selected opening label once, bottom left, from the first **montage** frame for eight seconds. The example uses [Fellyph's signature](../../../../assets/channel-signature-fellyph-cintra.mov). Keep narration immediate and subtitle space clear. Check the input for an existing signature. When rebuilding from unsigned originals, include the approved label even if the previous output was signed.
 - Use non-overlapping segments. Gaps show `fullscreen_screen`, including gaps at the beginning or end. `screen_pip` mirrors only the portrait camera. Choose `top_right` or `bottom_right` and switch to `fullscreen_screen` for terminals or controls the card would obscure.
 - `screen_crop` uses **source screen pixels**. Crop out the macOS menu bar while preserving app controls. Omit the crop when unnecessary.
 
@@ -55,9 +73,20 @@ Adapt this example for a 60-second recording, a 1920 × 1120 screen and a separa
 
 Keep the mirrored thumbnail on GitHub and throughout the application demo. Use `pip_corner: "bottom_right"` or `"top_right"` over unused space. When controls extend to the edge, use `"side_right"` to fit the entire screen beside a fixed camera column. Try `pip_size: [344, 220]` on the 1920 × 1080 grid for a wide shot. Check headroom, both lateral extremes, the active controls and the caption area. Switch to the complete uncropped camera for the user's specified full-screen intervals.
 
-Set a sorted top-level list of unique source times in milliseconds, for example `"transitions_ms": [8000, 32500]`. Mark the first retained incoming frame of each distinct app, page or camera change. Translate user times from the approved montage through `registro.json` and its `mantidos` intervals first. If a change occurs inside a cut, use the next retained instant. Keep at least 200 ms between consecutive transitions after cuts. Skip scrolling, typing, same-view edits and uninterrupted camera-file changes.
+`plano` selects a local `16x9` or `9x16` MOV for each eligible splice after cuts. `montar` centers it on the cut in the **first assembly**. Barras takes priority when a long cut also switches from `screen_pip` or `fullscreen_screen` to `fullscreen_cam`. The editor skips automatic effects that overlap the opening signature, another MOV or the montage edges. Missing automatic clips are skipped. Explicit choices and previously approved clips require their original files.
 
-The editor blends successive frames for about 200 ms after each marked switch. It applies the transition after privacy masks and before the signature on the 480p preview and the 4K rebuild. Audio, captions and frame counts keep their timing. Verify the last outgoing, mixed and first clear incoming frames with `qualidade --frames`. Check motion at normal speed and watch for doubled text, clipped faces or hidden results.
+| Effect | Use | Duration | Start before cut |
+|---|---|---:|---:|
+| `barras` | Automatic return to the presenter | 0.6 s | 0.3 s |
+| `colchetes` | Jump into code or a terminal | 0.8 s | 0.4 s |
+| `pixels` | Automatic when removing at least 5 seconds | 0.8 s | 0.4 s |
+| `assinatura` | Separate major sections | 1.4 s | 0.7 s |
+
+Check the source and montage times in the plan. Use [channel_transitions](../../../../README.md#automatic-channel-transitions) in `composition.json` to adjust the threshold, change a clip or set `effect` to `none` for a seamless trim or an essential action. Use the first retained source millisecond of the incoming segment or cut. Re-run `plano` after changes. Keep the eight-second opening signature separate.
+
+For other distinct app, page or camera-to-screen changes, use a brief dissolve. Set a sorted top-level list of unique source times in milliseconds, for example `"transitions_ms": [8000, 32500]`. Mark the first retained incoming frame. Translate user times from the approved montage through `registro.json` and its `mantidos` intervals first. If a change occurs inside a cut, use the next retained instant. Keep at least 200 ms between consecutive dissolves after cuts.
+
+The editor skips dissolves that overlap a channel MOV. Other marked switches blend for about 200 ms. Both effects run after privacy masks and before the opening signature, preserving narration, captions and frame count. Check `qualidade --frames` and watch the entrance, covered cut and exit at normal speed. Verify essential clicks, results and the presenter's framing on both sides.
 
 ## Optional privacy review
 

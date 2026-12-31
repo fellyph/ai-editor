@@ -3,8 +3,8 @@ from copy import deepcopy
 from fractions import Fraction
 
 from .approved_transitions import conferir_transicoes
-from .framing import (GRADE, MARGEM_PIP, PREVIA, UHD, assinaturas_visuais,
-                      composicao_entrega, conferir_originais, grafo_composicao,
+from .framing import (GRADE, GRADE_VERTICAL, MARGEM_PIP, PREVIA, UHD, UHD_VERTICAL,
+                      assinaturas_visuais, composicao_entrega, conferir_originais, grafo_composicao,
                       redimensionar_composicao, tamanho_montagem)
 from .media import argumentos_composicao, assinatura, codificar, executar, ler, sondar
 from .motion import grafo_camada
@@ -15,21 +15,24 @@ from .quality import DETECTOR, intervalos_pretos
 
 def _usar_originais(reg, comp):
     # Uma tela já composta também ampliaria o retrato e a assinatura.
-    return (tamanho_montagem(reg["composicao"]) == PREVIA
+    return (tamanho_montagem(reg["composicao"]) != GRADE
             or bool(comp.get("screen_zooms") or reg.get("transicoes")))
 
 
 def preparar_uhd(reg, spec):
     """Dimensiona apenas as coordenadas do destino. Recortes e rostos são da fonte."""
     origem = reg.get("composicao")
-    if not origem or tamanho_montagem(origem) not in (PREVIA, GRADE):
-        raise ValueError("A entrega UHD requer uma montagem composta em 854 × 480 ou 1920 × 1080.")
-    if (spec["width"], spec["height"]) != GRADE:
-        raise ValueError("Use a grade 1920 × 1080 em overlays.json para efeitos 4K.")
-    comp = redimensionar_composicao(composicao_entrega(reg, spec), UHD)
+    if not origem or tamanho_montagem(origem) not in (PREVIA, GRADE, GRADE_VERTICAL):
+        raise ValueError("A entrega UHD requer montagem em 854 × 480, 1920 × 1080 ou 1080 × 1920.")
+    vertical = tamanho_montagem(origem) == GRADE_VERTICAL
+    grade = GRADE_VERTICAL if vertical else GRADE
+    if (spec["width"], spec["height"]) != grade:
+        raise ValueError(f"Use a grade {grade[0]} × {grade[1]} em overlays.json para efeitos 4K.")
+    destino = UHD_VERTICAL if vertical else UHD
+    comp = redimensionar_composicao(composicao_entrega(reg, spec), destino)
     fx = deepcopy(spec)
     fx.pop("screen_zooms", None)
-    fx.update(width=UHD[0], height=UHD[1])
+    fx.update(width=destino[0], height=destino[1])
     for item in fx["overlays"]:
         if item.get("zoom") is not None:
             escala, x, y = item["zoom"]
@@ -96,7 +99,7 @@ def renderizar_uhd(reg, spec, raiz, base, camada, final, idioma, script, encoder
     # A prévia fornece apenas o relógio e a narração editada. A imagem é
     # recomposta dos originais com os cortes, as máscaras e a assinatura.
     fundo = None if _usar_originais(reg, comp) else base
-    margem = round(MARGEM_PIP * UHD[1] / reg["composicao"]["output"]["height"])
+    margem = round(MARGEM_PIP * fx["height"] / reg["composicao"]["output"]["height"])
     entradas, filtros, fps = grafo_composicao(
         reg["fonte"], comp, reg["mantidos"], raiz, fundo_aprovado=fundo, margem=margem,
         transicoes=reg.get("transicoes", ()))
@@ -106,7 +109,7 @@ def renderizar_uhd(reg, spec, raiz, base, camada, final, idioma, script, encoder
         alfa = next(s for s in sondar(camada)["streams"] if s["codec_type"] == "video")
         idx = entradas.count("-i")
         entradas.extend(["-i", camada])
-        filtros.append(grafo_camada(fx, dict(ref, width=3840, height=2160), alfa,
+        filtros.append(grafo_camada(fx, dict(ref, width=fx["width"], height=fx["height"]), alfa,
                                     imagem="v", alfa=f"{idx}:v:0", saida="uhd"))
     idx_audio = 0
     if fundo is None or (audio and audio != base):

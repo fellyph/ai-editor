@@ -5,7 +5,7 @@ import re
 import textwrap
 
 from .captions import LARGURA, legendas, validar_termos
-from .framing import mapear_intervalo, zooms_montagem
+from .framing import mapear_intervalo, transicoes_em_quadros, zooms_montagem
 
 PERFIS = {"Educational": (600, 200), "Dynamic": (400, 150), "Reels": (250, 120)}
 
@@ -123,7 +123,19 @@ def opcoes_edicao(meta):
     return opcoes
 
 
-def _conferencias_visuais(comp, mantidos):
+def tabela_transicoes(transicoes):
+    if not transicoes:
+        return []
+    linhas = ["", "## Transições do canal", "",
+              "| Entrada na fonte | Emenda na montagem | Duração | Arquivo |", "|---|---|---|---|"]
+    for t in transicoes:
+        origem = tempo(t["source_ms"]) if "source_ms" in t else "—"
+        linhas.append(f"| {origem} | {tempo(t['cut_ms'])} | "
+                      f"{t['duration_ms']} ms | `{t['path']}` |")
+    return linhas
+
+
+def _conferencias_visuais(comp, mantidos, transicoes):
     for i, curva in enumerate(zooms_montagem(comp, mantidos), 1):
         a, b = curva[0][0], curva[-1][0]
         yield f"- {tempo(a)} – {tempo(b)} · zoom de tela {i} até {max(p[1] for p in curva):g}×."
@@ -132,12 +144,12 @@ def _conferencias_visuais(comp, mantidos):
             layout = " · " + trecho["layout"] if "layout" in trecho else ""
             for a, b in mapear_intervalo(trecho["start_ms"], trecho["end_ms"], mantidos):
                 yield f"- {tempo(a)} – {tempo(b)} · {nome} {i}{layout}."
-    for ms in comp.get("transitions_ms", []):
-        for a, _ in mapear_intervalo(ms, ms+1, mantidos):
-            yield f"- {tempo(a)} · transição de tela."
+    for quadro, _ in transicoes_em_quadros(comp, mantidos, transicoes):
+        ms = round(quadro * 1000 / comp["output"]["fps"])
+        yield f"- {tempo(ms)} · transição de tela."
 
 
-def relatorio(meta, itens, cortes, revisao, comp=None, mantidos=()):
+def relatorio(meta, itens, cortes, revisao, comp=None, mantidos=(), transicoes=()):
     duracao = meta["duracao_ms"]
     removido = sum(b-a for a,b in cortes)
     linhas = ["# Plano de edição", "", f"Perfil {meta['perfil']} · revisão `{revisao}`",
@@ -163,10 +175,11 @@ def relatorio(meta, itens, cortes, revisao, comp=None, mantidos=()):
         linhas.append("| " + " | ".join(s.replace("|", "／").replace("\n", " ") for s in celulas) + " |")
     if not itens:
         linhas.append("\nNenhum candidato identificado.")
-    if comp and (pontos := sorted(_conferencias_visuais(comp, mantidos))):
+    if comp and (pontos := sorted(_conferencias_visuais(comp, mantidos, transicoes))):
         linhas.extend(["", "## Conferência visual após os cortes", "",
                        "Conferir a legibilidade da interface, os limites das máscaras e a posição "
                        "do rosto em movimento antes de aprovar a montagem.", "", *pontos])
+    linhas.extend(tabela_transicoes(transicoes))
     return "\n".join(linhas) + "\n"
 
 
@@ -209,6 +222,8 @@ def revisao(dados):
     return hashlib.sha256(json.dumps(dados, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def revisao_projeto(meta, palavras, itens, comp=None):
+def revisao_projeto(meta, palavras, itens, comp=None, transicoes=()):
+    if transicoes:
+        return revisao((meta, palavras, itens, comp, transicoes))
     dados = (meta, palavras, itens, comp) if comp is not None else (meta, palavras, itens)
     return revisao(dados)

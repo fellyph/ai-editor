@@ -6,7 +6,7 @@ Produce clear, professional, dynamic, and natural videos that prioritize compreh
 
 Apply these rules to every project unless specific instructions override them.
 
-Before a new edit, ask together whether to track the face in the side portrait and whether to run a dedicated privacy review. Wait for any missing answers. Reuse the choices for the project. Omit the tracking question for projects without a side portrait. See [the intake questions](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing).
+Before a new edit, [check the channel assets](.agents/skills/edit-channel-video/SKILL.md#set-up-channel-assets). Offer to create the creator’s own design system, transitions and opening name label when missing. Group these choices with the [tracking and privacy questions](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing). Wait for any missing answers and reuse the choices for the project. Omit the tracking question for projects without a side portrait.
 
 ## 1. Transcription
 
@@ -68,7 +68,7 @@ Preserve natural breaths and genuine confirmation questions. Check for audible f
 
 ## 5. Talking Head & Retention Animations
 
-Overlay the [official channel signature](assets/channel-signature-fellyph-cintra.mov) in the bottom-left corner during the first 8 seconds of the full-screen opening camera. Preserve alpha transparency and leave space below for subtitles. Narration starts immediately with the video.
+When enabled, overlay the selected opening label in the bottom-left corner during the first 8 seconds of the full-screen opening camera. Use the [official channel signature](assets/channel-signature-fellyph-cintra.mov) for Fellyph. Preserve alpha transparency and leave space below for subtitles. Narration starts immediately with the video.
 
 Alternate framings according to the content:
 

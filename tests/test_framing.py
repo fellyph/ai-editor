@@ -87,6 +87,16 @@ class TestValidarComposicao(unittest.TestCase):
                 duracao_ms=5000,
             )
 
+    def test_assinatura_em_largura_total_valida_recorte_nativo(self):
+        rect = dict(x=60, y=792, w=902, h=196)
+        comp = {"output": {"width": 1080, "height": 1920}, "signature": {"full_width_crop": rect}}
+        norm = validar_composicao(comp, 8000)
+        self.assertEqual(norm["signature"]["full_width_crop"], rect)
+        self.assertEqual(validar_composicao(norm, 8000), norm)
+        for invalido in (None, {}, dict(rect, x=-1), dict(rect, h=True), dict(rect, w=0), dict(rect, h=1700)):
+            with self.subTest(invalido=invalido), self.assertRaisesRegex(ValueError, "signature|assinatura"):
+                validar_composicao({"signature": {"full_width_crop": invalido}}, 8000)
+
     def test_rejeita_booleano_como_inteiro(self):
         with self.assertRaises(ValueError):
             validar_composicao({"output": {"width": True, "height": 1080, "fps": 30}}, duracao_ms=5000)
@@ -286,6 +296,31 @@ class TestMontarVideoComposto(unittest.TestCase):
         saida = self.tmp / "assembly.mp4"
         montar_video_composto(meta, comp, cortes, mantidos, saida, self.tmp / "graph.ff", self.tmp)
         self.assertEqual(int(sondar(saida)["streams"][0]["nb_frames"]), 37)
+
+    def test_assinatura_ocupa_largura_sem_recortar_camera_nem_cobrir_legendas(self):
+        cam, sig, saida = self.tmp/"cam.mp4", self.tmp/"assinatura.mov", self.tmp/"saida.mp4"
+        _gerar_video(cam, "black", 1, w=180, h=320, fps=10)
+        ff("-f", "lavfi", "-i", "color=black@0:s=320x180:r=10:d=1,format=rgba,"
+           "drawbox=x=28:y=130:w=164:h=30:c=white:t=fill:replace=1", "-c:v", "qtrle", sig)
+        rect = dict(x=20, y=124, w=180, h=42)
+        comp = {"output": {"width": 180, "height": 320, "fps": 10},
+                "signature": {"path": str(sig), "duration_s": 0.5, "full_width_crop": rect},
+                "cameras": [{"id": "cam", "path": str(cam)}],
+                "segments": [{"layout": "fullscreen_cam", "camera": "cam", "start_ms": 0, "end_ms": 1000}]}
+        meta = {"fonte": str(cam), "video": 0, "duracao_ms": 1000}
+        montar_video_composto(meta, comp, [], [(0, 1000)], saida, self.tmp/"graph.ff", self.tmp, "libx264")
+        pixels = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(saida), "-pix_fmt", "gray", "-f", "rawvideo", "-"
+        ])
+        self.assertEqual(len(pixels), 180*320*10)
+        linha = pixels[235*180:236*180]
+        self.assertGreater(min(linha[10:170]), 235)
+        self.assertLess(max(linha[:6] + linha[-6:]), 20)
+        self.assertLess(max(pixels[260*180:320*180]), 20)
+        self.assertLess(max(pixels[5*320*180:]), 20)
+        rect["x"] = 150
+        with self.assertRaisesRegex(ValueError, "limites da assinatura"):
+            montar_video_composto(meta, comp, [], [(0, 1000)], saida, self.tmp/"graph.ff", self.tmp)
 
     def test_fonte_unica_com_crop_blur_e_assinatura(self):
         tela = self.tmp / "tela.mp4"

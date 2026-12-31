@@ -1,5 +1,6 @@
 """Testes end-to-end do CLI editor.py com mídia sintética via FFmpeg."""
 from array import array
+from functools import partial
 import json
 import math
 import os
@@ -14,16 +15,37 @@ import unittest
 import wave
 
 from editing.media import assinatura, assinatura_pcm, ff, ler, salvar, sondar
-from editing.plan import item
+from editing.plan import exportar_legendas, item, ler_srt_revisado
+from editing.review import Revisao
 
 RAIZ = Path(__file__).resolve().parent.parent
 EDITOR = RAIZ / "editor.py"
 WRAPPER_VERSIONS = RAIZ / ".agents" / "skills" / "edit-channel-video" / "scripts" / "versions.py"
 
 
-def _rodar_cli(*args: str | Path, check: bool = True) -> subprocess.CompletedProcess:
+class TestLegendaRevisada(unittest.TestCase):
+    def test_novas_quebras_com_as_mesmas_palavras(self):
+        base = [[0, 1700, "Mostre seu trabalho."]]
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            srt = pasta/"montagem.srt"
+            texto = ("1\n00:00:00,000 --> 00:00:00,705\nMostre\nseu\n\n"
+                     "2\n00:00:00,720 --> 00:00:01,750\ntrabalho.\n")
+            srt.write_text(texto)
+            novos = ler_srt_revisado(srt, base, 1800)
+            exportar_legendas(pasta, novos, preservar_linhas=True)
+            self.assertEqual((pasta/"legendas.srt").read_text(), texto)
+            self.assertIn("00:00:00.705\nMostre\nseu", (pasta/"legendas.vtt").read_text())
+            for invalido in ("", texto.replace("trabalho", "livro"), texto.replace("720", "700"),
+                             texto.replace("750", "801"), texto.replace("705", "000")):
+                srt.write_text(invalido)
+                with self.assertRaises(ValueError):
+                    ler_srt_revisado(srt, base, 1800)
+
+
+def _rodar_cli(*args: str | Path, check: bool = True, editor: Path = EDITOR) -> subprocess.CompletedProcess:
     res = subprocess.run(
-        [sys.executable, str(EDITOR), *map(str, args)],
+        [sys.executable, str(editor), *map(str, args)],
         capture_output=True,
         text=True,
     )
@@ -351,6 +373,15 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertIn("Legendas · 1 entrada.", _rodar_cli("qualidade", pasta, segunda/"final.mp4").stdout)
 
     def test_montagem_480p_e_final_dos_originais_sem_base_hd(self):
+        # Teste isolado da biblioteca de transições do usuário.
+        raiz = self.tmp/"cli"
+        shutil.copytree(RAIZ/"editing", raiz/"editing", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(EDITOR, raiz/"editor.py")
+        cli = partial(_rodar_cli, editor=raiz/"editor.py")
+        barras = "assets/transitions/16x9/01-barras-16x9.mov"
+        (raiz/barras).parent.mkdir(parents=True)
+        ff("-f", "lavfi", "-i", "color=0x004000:s=160x90:r=60:d=0.6,format=argb",
+           "-c:v", "qtrle", raiz/barras)
         fonte = self.tmp / "tela.mp4"
         _criar_video_sintetico(fonte, 640, 420, 4, fps=10)
         projeto = self._preparar_projeto_sintetico(fonte)
@@ -367,12 +398,19 @@ class TestCLIEndToEnd(unittest.TestCase):
                               dict(start_ms=1600, end_ms=2300, layout="fullscreen_cam", camera="cam")],
                     blurs=[dict(start_ms=300, end_ms=3100, x=31, y=77, w=302, h=33)])
         salvar(projeto/"composition.json", comp)
-        antiga = _extrair_revisao(_rodar_cli("plano", projeto).stdout)
+        antiga = _extrair_revisao(cli("plano", projeto).stdout)
         salvar(projeto/"composition.json", dict(comp, preview_height=480))
-        rev = _extrair_revisao(_rodar_cli("plano", projeto).stdout)
+        plano = cli("plano", projeto).stdout
+        rev = _extrair_revisao(plano)
+        self.assertIn(barras, plano)
         self.assertNotEqual(antiga, rev)
-        self.assertNotEqual(_rodar_cli("montar", projeto, "--aprovar", antiga, check=False).returncode, 0)
-        _rodar_cli("montar", projeto, "--aprovar", rev, "--encoder", "libx264")
+        self.assertNotEqual(cli("montar", projeto, "--aprovar", antiga, check=False).returncode, 0)
+        salvar(projeto/"composition.json", dict(comp, preview_height=480, channel_transitions={"enabled": False}))
+        self.assertNotIn(barras, cli("plano", projeto).stdout)
+        self.assertNotEqual(cli("montar", projeto, "--aprovar", rev, check=False).returncode, 0)
+        salvar(projeto/"composition.json", dict(comp, preview_height=480))
+        cli("plano", projeto)
+        cli("montar", projeto, "--aprovar", rev, "--encoder", "libx264")
         pasta = projeto/"assemblies"/rev
         previa = pasta/"montagem.mp4"
         reg = ler(pasta/"registro.json")
@@ -380,14 +418,19 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertEqual(reg["composicao"]["output"], comp["output"])
         self.assertEqual(reg["mantidos"], [[0, 1700], [2100, 4000]])
         self.assertEqual(reg["sha256_visuais"], {str(cam): assinatura(cam)})
+        self.assertEqual(reg["transicoes"], [dict(path=barras, effect="barras", sha256=assinatura(raiz/barras),
+                                                   source_ms=1600, cut_ms=1600, duration_ms=600)])
+        self.assertEqual(Revisao(pasta).estado()["efeitos"], [[1300, "Transição · Barras"]])
+        self.assertEqual((pasta/"plano-aprovado.md").read_text(), (projeto/"plano.md").read_text())
+        self.assertIn(barras, (pasta/"qualidade.md").read_text())
         salvar(pasta/"overlays.json", dict(overlays=[dict(type="ui-zoom", source_ms=2600,
                duration=.2, zoom=[1.15, 1100, 450], ring=dict(x=1050, y=410, w=90, h=80))]))
         camada = self.tmp/"layer.mov"
         ff("-f", "lavfi", "-i", "color=red@0.7:s=3840x2160:r=10:d=0.2,format=argb",
            "-c:v", "qtrle", camada)
         args = ("finalizar", pasta, camada, "--camada-4k", "--encoder", "libx264")
-        self.assertIn("manual QC pending", _rodar_cli(*args).stdout)
-        self.assertIn("manual QC pending", _rodar_cli(*args).stdout)
+        self.assertIn("manual QC pending", cli(*args).stdout)
+        self.assertIn("manual QC pending", cli(*args).stdout)
         final, = pasta.glob("deliveries/*/final.mp4")
         self.assertEqual(set(projeto.rglob("*.mp4")), {previa, final})
         v, _, subs = sondar(final)["streams"]
@@ -398,12 +441,24 @@ class TestCLIEndToEnd(unittest.TestCase):
         for nome in ("legendas.srt", "legendas.vtt"):
             self.assertEqual((pasta/nome).read_bytes(), (final.parent/nome).read_bytes())
         for arquivo in (previa, final):
-            self.assertNotIn("A geometria", _rodar_cli("qualidade", pasta, arquivo).stdout)
+            self.assertNotIn("A geometria", cli("qualidade", pasta, arquivo).stdout)
+            # A arte escura e verde cobre a câmera verde lisa no quadro da troca.
+            rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1.6", "-i", arquivo,
+                                           "-frames:v", "1", "-vf", "scale=1:1",
+                                           "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            self.assertLess(rgb[1], 100)
+            self.assertGreater(rgb[1], rgb[0])
+        alterado = dict(reg, transicoes=[dict(reg["transicoes"][0], sha256="outro")])
+        salvar(pasta/"registro.json", alterado)
+        erro = cli(*args, check=False)
+        self.assertNotEqual(erro.returncode, 0)
+        self.assertIn("transição mudou", erro.stderr)
+        salvar(pasta/"registro.json", reg)
         # A validação acontece até quando o vídeo poderia vir do cache.
         for arquivo, trecho in ((cam, "câmera"), (fonte, "origem")):
             original = arquivo.read_bytes()
             arquivo.write_bytes(b"outra origem")
-            erro = _rodar_cli(*args, check=False)
+            erro = cli(*args, check=False)
             self.assertNotEqual(erro.returncode, 0)
             self.assertIn(trecho, erro.stderr)
             arquivo.write_bytes(original)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .approved_transitions import conferir_transicoes, janela, sobrepor
 from .media import argumentos_composicao, assinatura, codificar, segundos, sondar
+from .transitions import selecionar, validar_opcoes
 
 LAYOUTS_VALIDOS = ("fullscreen_cam", "screen_pip", "fullscreen_screen")
 CANTOS_PIP_VALIDOS = ("bottom_right", "top_right", "side_right")
@@ -12,6 +13,8 @@ MARGEM_PIP = 24
 GRADE = (1920, 1080)
 PREVIA = (854, 480)
 UHD = (3840, 2160)
+GRADE_VERTICAL = GRADE[::-1]
+UHD_VERTICAL = UHD[::-1]
 
 
 def _eh_int(valor) -> bool:
@@ -86,6 +89,15 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
         if isinstance(dur_s, bool) or not isinstance(dur_s, (int, float)) or dur_s <= 0:
             raise ValueError("Campo 'signature.duration_s' deve ser número > 0.")
         signature = {"path": sig_path.strip(), "duration_s": float(dur_s), "enabled": enabled}
+        if "full_width_crop" in sig:
+            rect = sig["full_width_crop"]
+            if not isinstance(rect, dict):
+                raise ValueError("signature.full_width_crop deve ser um retângulo.")
+            crop = {k: _exigir_int(rect.get(k), f"signature.full_width_crop.{k}", minimo=minimum)
+                    for k, minimum in (("x", 0), ("y", 0), ("w", 2), ("h", 2))}
+            if crop["h"] * out_w > crop["w"] * out_h * 0.81:
+                raise ValueError("A assinatura em largura total não cabe acima das legendas.")
+            signature["full_width_crop"] = crop
 
     cams_raw = comp.get("cameras", [])
     if not isinstance(cams_raw, list):
@@ -222,8 +234,10 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
         raise ValueError("transitions_ms deve estar em ordem e sem repetições.")
     zooms = comp.get("screen_zooms", [])
     _validar_zooms(zooms, duracao_ms)
+    opcoes = validar_opcoes(comp.get("channel_transitions", {}), duracao_ms)
     return {
         **({"screen_zooms": zooms} if zooms else {}),
+        **({"channel_transitions": opcoes} if opcoes else {}),
         **({"transitions_ms": trocas} if trocas else {}),
         **({"preview_height": PREVIA[1]} if "preview_height" in comp else {}),
         "output": output,
@@ -570,6 +584,30 @@ def _zoom_tela(curva, fps, w, h, inicio):
             f"enable='between(n,{tempos[0]},{tempos[-1]-1})':" + ":".join(pontos))
 
 
+def planejar_transicoes(meta, comp, mantidos, raiz):
+    """Resolve os MOVs antes da aprovação, ainda com todas as emendas da montagem."""
+    fatias = _particionar_fatias(mantidos, comp["segments"] if comp else [])
+    dimensoes = tamanho_montagem(comp) if comp else meta["dimensoes"]
+    clipes = selecionar(fatias, comp or {}, dimensoes, raiz)
+    if comp:
+        transicoes_em_quadros(comp, mantidos, clipes)
+        zooms_montagem(comp, mantidos)
+    hashes = {}
+    for clipe in clipes:
+        nome = clipe["path"]
+        if nome not in hashes:
+            caminho = raiz.resolve()/nome
+            if not caminho.is_file() or caminho.resolve() != caminho:
+                raise ValueError(f"Arquivo de transição ausente ou vinculado: {nome}")
+            video = next((s for s in sondar(caminho)["streams"] if s["codec_type"] == "video"), None)
+            if (not video or not video["pix_fmt"].startswith(("yuva", "rgba", "gbrap", "argb", "bgra"))
+                    or round(float(video["duration"])*1000) != clipe["duration_ms"]):
+                raise ValueError(f"Confira a transparência e a duração da transição: {nome}")
+            hashes[nome] = assinatura(caminho)
+        clipe["sha256"] = hashes[nome]
+    return clipes
+
+
 def _resolver_caminho(caminho: str, raiz: Path) -> Path:
     p = Path(caminho)
     return p if p.is_absolute() else raiz / p
@@ -615,9 +653,13 @@ def montar_video_composto(
     graph: Path,
     raiz: Path,
     encoder="auto",
+    transicoes=None,
 ) -> None:
-    """Constrói e executa o filtergraph FFmpeg composto (recorte, blurs, câmeras e assinatura)."""
-    entradas, filtros, fps = grafo_composicao(meta, comp, mantidos, raiz)
+    """Monta o vídeo com recorte, desfoques, câmeras, transições e assinatura."""
+    if transicoes is None:
+        norm = validar_composicao(comp, meta["duracao_ms"])
+        transicoes = planejar_transicoes(meta, norm, mantidos, raiz)
+    entradas, filtros, fps = grafo_composicao(meta, comp, mantidos, raiz, transicoes=transicoes)
     codificar(saida, encoder, *entradas, *argumentos_composicao(graph, filtros),
               "-map", "[v]", "-r", fps)
 
@@ -670,7 +712,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     fatias = _particionar_fatias(mantidos, norm["segments"]) if norm["segments"] else []
 
     entradas: list = ["-i", fundo_aprovado or meta["fonte"]]
-    otimizar = fundo_aprovado is not None or previa or (out_w, out_h) == UHD
+    otimizar = fundo_aprovado is not None or previa or (out_w, out_h) in (UHD, UHD_VERTICAL)
     if otimizar:
         # A tela recebe os cortes antes da divisão por layout. Unir trechos
         # contíguos reduz as ramificações sem mudar o relógio das câmeras.
@@ -718,6 +760,10 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         sig_path = _resolver_caminho(sig["path"], raiz)
         if not sig_path.is_file():
             raise ValueError(f"Arquivo de assinatura não encontrado: {sig_path}")
+        if rect := sig.get("full_width_crop"):
+            sw, sh = _dimensoes_video(sig_path)
+            if rect["x"] + rect["w"] > sw or rect["y"] + rect["h"] > sh:
+                raise ValueError("signature.full_width_crop ultrapassa os limites da assinatura.")
         sig_idx = entradas.count("-i")
         entradas.extend(["-i", sig_path])
 
@@ -882,16 +928,29 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         v_comp = "v_mix"
 
     v_comp = sobrepor(entradas, filtros, v_comp, transicoes, raiz, (out_w, out_h), fps)
+
     if sig_idx is not None:
         dur_s = f"{sig['duration_s']:g}"
-        filtros.append(f"[{sig_idx}:v]setpts=PTS-STARTPTS[_sig_anim]")
-        filtros.append(f"[{v_comp}]split=2[_sig_bg][_sig_ref]")
+        if rect := sig.get("full_width_crop"):
+            # Recorte nativo da arte com alfa, incluindo as margens da animação.
+            filtros.append(
+                f"[{sig_idx}:v]setpts=PTS-STARTPTS,"
+                f"crop={rect['w']}:{rect['h']}:{rect['x']}:{rect['y']}:exact=1,"
+                f"scale={out_w}:-2:flags=lanczos,format=rgba[_sig_art]"
+            )
+            fundo = v_comp
+            posicao = "x=0:y='2*trunc((H*0.81-h)/2)'"
+        else:
+            filtros.append(f"[{sig_idx}:v]setpts=PTS-STARTPTS[_sig_anim]")
+            filtros.append(f"[{v_comp}]split=2[_sig_bg][_sig_ref]")
+            filtros.append(
+                "[_sig_anim][_sig_ref]scale=w='2*trunc(min(rw*0.80,rh*16/9*0.80)/2)':"
+                "h=-2:flags=lanczos,format=rgba[_sig_art]"
+            )
+            fundo = "_sig_bg"
+            posicao = "x='2*trunc(W/240)':y='2*trunc((H*0.81-h*0.91)/2)'"
         filtros.append(
-            "[_sig_anim][_sig_ref]scale=w='2*trunc(min(rw*0.80,rh*16/9*0.80)/2)':"
-            "h=-2:flags=lanczos,format=rgba[_sig_art]"
-        )
-        filtros.append(
-            "[_sig_bg][_sig_art]overlay=x='2*trunc(W/240)':y='2*trunc((H*0.81-h*0.91)/2)':"
+            f"[{fundo}][_sig_art]overlay={posicao}:"
             f"eof_action=pass:repeatlast=0:enable='lt(t,{dur_s})'[v]"
         )
     else:
