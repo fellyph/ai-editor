@@ -8,7 +8,11 @@ The full editorial guidelines live in [EDITING-GUIDE.md](EDITING-GUIDE.md), and 
 
 ## Getting Started with a Recording
 
-Before a new edit, the [channel skill](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) asks about side-portrait tracking and dedicated privacy review together. Answer independently for each project. For a screen-only project omit the camera and tracking options. This example selects fixed framing and a dedicated privacy review.
+Ask the [channel editing skill](.agents/skills/edit-channel-video/SKILL.md#set-up-channel-assets) to **set up your channel** even before you record. It suggests building your own design system, transitions and animated opening label. Create each one, supply your existing work or skip it. The skill uses your [channel name, colors, typography and motion preferences](.agents/skills/edit-channel-video/SKILL.md#channel-identity-for-hyperframes) across the assets you choose.
+
+The editable design guide and CSS tokens live in `assets/design-system/<channel-slug>/`. The channel profile in `assets/branding/` and the transition library in `assets/transitions/` also stay local. Back them up separately. To check local assets, run `python3 .agents/skills/edit-channel-video/scripts/check_assets.py`. The [music catalog](assets/music/index.html) lists 16 tracks with [source and license information](assets/music/LICENSES.md).
+
+Before a new edit, the [channel skill](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) groups any missing asset choices with side-portrait tracking and dedicated privacy review. Answer independently for each project. For a screen-only project omit the camera and tracking options. This example selects fixed framing and a dedicated privacy review.
 
 ```sh
 python3 editor.py analisar "projects/tutorial/raw/screen.mkv" projects/tutorial/work --perfil Educational \
@@ -171,6 +175,26 @@ Use top-level `screen_zooms` in `composition.json` for the first preview. Add on
 
 With this zoom-only `overlays.json`, run `python3 editor.py storyboard "$montagem"`, then `python3 editor.py finalizar "$montagem" --camada-4k`. With graphics, supply the UHD layer as usual. Keep originals and any recorded transition MOVs available for verification. A legacy assembly without camera or signature hashes may need a new approved assembly before adding a zoom. Check motion, masks and the side portrait in playback as well as the deduplicated frames from `qualidade --frames`.
 
+### Automatic channel transitions
+
+`plano` lists the locally available channel MOVs and the source and montage times for each splice. `montar` centers **Barras** on a switch from screen or picture-in-picture to full-screen camera. **Pixels** covers other internal cuts that remove at least 5 seconds. The editor selects the horizontal or vertical clip and preserves narration, subtitles and duration. Open the assembly with `revisar` and use **Efeitos** to jump to each animation.
+
+With no local library, editing uses ordinary cuts. Missing automatic clips are skipped. Explicit overrides require their MOVs. The [setup guide](.agents/skills/edit-channel-video/references/composition.md#save-and-configure-channel-assets) covers filenames, formats and timing. To change them, add this optional entry to `composition.json`. Use the source time in milliseconds of the first retained instant after a cut or at a segment boundary.
+
+```json
+{
+  "channel_transitions": {
+    "long_cut_ms": 8000,
+    "overrides": [
+      {"source_ms": 32500, "effect": "colchetes"},
+      {"source_ms": 48000, "effect": "none"}
+    ]
+  }
+}
+```
+
+Choose `barras`, `pixels`, `colchetes`, `assinatura` or `none`. Use `"channel_transitions": {"enabled": false}` to disable the channel MOVs. The opening signature stays separate. Explicit choices take priority, followed by camera switches and then long cuts. Automatic clips that cannot fit are skipped. MOVs suppress overlapping `transitions_ms` dissolves. Run `plano` again after changes. The 4K rebuild verifies the approved clips in `registro.json` and applies them once. Leave them out of `overlays.json`.
+
 ## Visual Effects and Animations with HyperFrames
 
 ### Storyboard and incremental rendering
@@ -232,9 +256,11 @@ Back at the repository root, finalize the visual delivery. This step muxes the r
 python3 editor.py finalizar "$montagem" "$montagem/hyperframes/version-with-effects.mp4"
 ```
 
-For 3840 × 2160 delivery from the approved 480p assembly, `finalizar --camada-4k` verifies the original media and rebuilds the screen, cameras, signature, privacy masks and effects in a single encode. The approved assembly supplies timing and edited narration. There is no intermediate Full HD video. Existing 1080p assemblies retain their protected screen background for compatibility.
+For 3840 × 2160 delivery from the approved 480p assembly, `finalizar --camada-4k` verifies the original media and rebuilds the screen, cameras, signature, privacy masks and effects in a single encode. The approved assembly supplies timing and edited narration. There is no intermediate Full HD video. Legacy 1080p assemblies without channel transitions retain their protected screen background for compatibility.
 
 The 4K export skips unused camera footage across long gaps, omits screen scaling behind full-screen camera shots and runs black-frame detection on the encoded H.264 stream during export. For custom canvas or WebGL scenes, use double-resolution canvas backing buffers with the original CSS layout. Keep the approved native transparent MOV and its matching JSON together.
+
+For vertical video, use 1080 × 1920 for the assembly and the `overlays.json` grid. The same `efeitos --incremental --uhd` and `finalizar --camada-4k` steps render a 2160 × 3840 delivery from the originals. To use the shorter caption groups reviewed on a phone, add `--legendas-revisadas "$montagem/montagem.srt"` to `finalizar`. The subtitle track and both sidecars keep the revised timings and line breaks. The text must match the approved words in order.
 
 ### Revising a 4K export
 

@@ -14,8 +14,9 @@ from fractions import Fraction
 from editing.beats import carregar_beats, efeitos_revisao
 from editing.captions import validar_termos
 from editing.delivery import dados_entrega
-from editing.framing import (GRADE, PREVIA, assinaturas_visuais, montar_video_composto,
-                             tamanho_montagem, validar_composicao)
+from editing.framing import (GRADE, GRADE_VERTICAL, PREVIA, assinaturas_visuais,
+                             montar_video_composto, planejar_transicoes, tamanho_montagem,
+                             validar_composicao)
 from editing.media import (ENCODERS, assinatura, assinatura_pcm, audio_editado, detectar_pausas, ff, ler,
                            medir, normalizar_e_montar, salvar, sondar, transcrever, video_editado)
 from editing.motion import grade_efeitos
@@ -170,11 +171,23 @@ def privacidade(args):
         sys.exit(1)
 
 
+def _preparar_revisao(pasta, *, aprovar=False):
+    meta, palavras, itens = carregar(pasta)
+    comp = carregar_composicao(pasta, meta["duracao_ms"])
+    cortes, mantidos = validar(meta, palavras, itens, aprovar=aprovar)
+    transicoes = planejar_transicoes(meta, comp, mantidos, RAIZ)
+    codigo = revisao_projeto(meta, palavras, itens, comp, transicoes)
+    reg = dict(revisao=codigo, fonte=meta, decisoes=itens, mantidos=mantidos,
+               legendas=legendas(palavras, mantidos, termos=meta.get("termos_legenda", ())))
+    if comp is not None:
+        reg["composicao"] = comp
+    if transicoes:
+        reg["transicoes"] = transicoes
+    return reg, cortes, relatorio(meta, itens, cortes, codigo, comp, mantidos, transicoes)
+
+
 def plano(args):
-    meta, palavras, itens = carregar(args.pasta)
-    comp = carregar_composicao(args.pasta, meta["duracao_ms"])
-    cortes, mantidos = validar(meta, palavras, itens)
-    md = relatorio(meta, itens, cortes, revisao_projeto(meta, palavras, itens, comp), comp, mantidos)
+    _, _, md = _preparar_revisao(args.pasta)
     # Substituição atômica preserva qualquer arquivo externo referenciado por um link.
     with tempfile.NamedTemporaryFile(mode="w", dir=args.pasta, delete=False, encoding="utf-8") as f:
         f.write(md)
@@ -183,20 +196,19 @@ def plano(args):
 
 
 def montar(args):
-    meta, palavras, itens = carregar(args.pasta)
-    comp = carregar_composicao(args.pasta, meta["duracao_ms"])
-    codigo = revisao_projeto(meta, palavras, itens, comp)
+    reg, cortes, md = _preparar_revisao(args.pasta, aprovar=True)
+    meta, itens, mantidos = reg["fonte"], reg["decisoes"], reg["mantidos"]
+    comp, transicoes = reg.get("composicao"), reg.get("transicoes", [])
+    codigo = reg["revisao"]
     if args.aprovar != codigo:
         raise ValueError("A revisão mudou ou está incorreta. Gere e apresente o plano atualizado.")
-    cortes, mantidos = validar(meta, palavras, itens, aprovar=True)
-    plano_aprovado = relatorio(meta, itens, cortes, codigo, comp, mantidos)
     if assinatura(Path(meta["fonte"])) != meta["sha256"]:
         raise ValueError("O arquivo de origem mudou desde a análise.")
     registro = ler(args.reusar_video/"registro.json") if args.reusar_video else None
     # Uma cópia de áudio de uma montagem HD antiga não comprova os originais.
-    verificar = comp and (tamanho_montagem(comp) == PREVIA or
-                          (tamanho_montagem(comp) == GRADE and
-                           (registro is None or "sha256_visuais" in registro)))
+    tamanho = tamanho_montagem(comp) if comp else None
+    verificar = comp and (transicoes or tamanho in (PREVIA, GRADE_VERTICAL) or
+                          (tamanho == GRADE and (registro is None or "sha256_visuais" in registro)))
     originais = assinaturas_visuais(comp, RAIZ) if verificar else None
     saida = new_revision(args.pasta, ASSEMBLIES, codigo)
     saida.parent.mkdir(exist_ok=True)
@@ -213,34 +225,26 @@ def montar(args):
             if originais is not None and originais != registro.get("sha256_visuais"):
                 raise ValueError("As mídias visuais da prévia mudaram ou não puderam ser verificadas.")
         elif comp is not None:
-            montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript", RAIZ, args.encoder)
+            montar_video_composto(meta, comp, cortes, mantidos, video, trabalho/"video.ffscript",
+                                  RAIZ, args.encoder, transicoes=transicoes)
         else:
-            video_editado(meta, cortes, video, trabalho/"video.ffscript", args.encoder)
+            video_editado(meta, cortes, video, trabalho/"video.ffscript", args.encoder,
+                          transicoes=transicoes, raiz=RAIZ)
         mp4 = pacote/"montagem.mp4"
         normalizar_e_montar(video, audio, mp4)
         # A tentativa intermediária fica fora da entrega.
         for resto in pacote.glob("mix-*.mp4"):
             resto.unlink()
         v_mp4 = next(s for s in sondar(mp4)["streams"] if s["codec_type"] == "video")
-        cues = legendas(palavras, mantidos, termos=meta.get("termos_legenda", ()))
+        cues = reg["legendas"]
         exportar_legendas(pacote, cues)
-        reg = dict(
-            revisao=codigo,
-            fonte=meta,
-            decisoes=itens,
-            mantidos=mantidos,
-            legendas=cues,
-            sha256_montagem=assinatura(mp4),
-            dimensoes_montagem=list(dimensoes(v_mp4)),
-        )
-        if comp is not None:
-            reg["composicao"] = comp
+        reg.update(sha256_montagem=assinatura(mp4), dimensoes_montagem=list(dimensoes(v_mp4)))
         if originais is not None:
             reg["sha256_visuais"] = originais
         salvar(pacote/"registro.json", reg)
-        (pacote/"plano-aprovado.md").write_text(plano_aprovado, encoding="utf-8")
+        (pacote/"plano-aprovado.md").write_text(md, encoding="utf-8")
         (pacote/"qualidade.md").write_text(
-            relatorio_qc(mp4, meta, itens, mantidos, cues, composicao=comp), encoding="utf-8"
+            relatorio_qc(mp4, meta, itens, mantidos, cues, composicao=comp, transicoes=transicoes), encoding="utf-8"
         )
         pacote.rename(saida)
     print(f"Primeira montagem, legendas e relatório em {saida.resolve()}.")
@@ -372,6 +376,7 @@ def qualidade(args):
         print(f"Todos os {quantidade} quadros decodificados e seus tempos coincidem com a referência.")
     print(relatorio_qc(args.video, reg["fonte"], reg["decisoes"], reg["mantidos"],
                        cues, composicao=comp, escuros=pretos,
+                       transicoes=reg.get("transicoes", []),
                        guia_silencioso=getattr(args, "guia_silencioso", False)))
 
 
@@ -506,7 +511,8 @@ def finalizar(args):
         salvar(pacote/("exportacao-4k.json" if args.camada_4k else "delivery.json"), recibo_final)
         (pacote/"qualidade.md").write_text(
             relatorio_qc(final, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                         reg["legendas"], composicao=comp, escuros=controle.get("pretos"), medida=medida),
+                         reg["legendas"], composicao=comp, escuros=controle.get("pretos"), medida=medida,
+                         transicoes=reg.get("transicoes", [])),
             encoding="utf-8",
         )
         # A conferência dos pacotes roda junto com a medição do AAC final.

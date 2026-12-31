@@ -1,6 +1,6 @@
 ---
 name: edit-channel-video
-description: Plan, edit, review or revise Fellyph’s channel recordings with editor.py, including parallel analysis, camera sync, optional facial tracking and privacy review, subtitles, HyperFrames and version checks. Also use for YouTube copy based on a channel edit.
+description: Help creators build their own channel design system, custom transitions and animated name labels with HyperFrames. Plan, edit, review or revise channel recordings with editor.py, including parallel analysis, camera sync, optional facial tracking and privacy review, subtitles, HyperFrames and version checks. Also use for YouTube copy based on a channel edit.
 ---
 
 # Channel video editing
@@ -11,16 +11,45 @@ For new landscape tutorials, use **plan approval → optimized 854 × 480 assemb
 
 ## Start at the requested stage
 
-- **New recording** — Identify the screen capture, narration track, camera clips and project. Use lowercase English folder names with hyphens, including the project slug. Use `projects/<slug>/raw/` for originals and `projects/<slug>/work/` for all working files. Leave originals supplied elsewhere in place. Keep only reusable channel assets and templates outside `projects/`. Store one-off CSS in `$montage/graphics/`, scripts and thumbnail work in `$work/_technical/`.
+- **Channel setup** — Run [channel asset setup](#set-up-channel-assets) on its own when requested. No recording, project folder or editing intake is needed.
+- **New recording** — Identify the screen capture, narration track, camera clips, output format and project. Include [channel asset setup](#set-up-channel-assets) in the initial questions. Use lowercase English folder names with hyphens, including the project slug. Use `projects/<slug>/raw/` for originals and `projects/<slug>/work/` for all working files. Leave originals supplied elsewhere in place. Keep only reusable channel assets and templates outside `projects/`. Store one-off CSS in `$montage/graphics/`, scripts and thumbnail work in `$work/_technical/`.
 - **Resume or review** — Locate the requested revision and inspect its `registro.json`, `plano-aprovado.md` and `qualidade.md`. Respect legacy `edicao/` or `projetos/` layouts. Read existing `_tecnico/`, `montagens/` and `entregas/` in place. Create new folders only with English names. For a review, report findings with timestamps and the checks actually performed. A review, version check or copy request needs no export.
 - **Revision** — Use the specified approved base. Keep its cuts, narration and timing for visual changes. For changes to cuts, captions, framing or privacy, compare the working files with the approved record first. Update the plan for changes to assembly inputs. For effects alone, reuse the approved montage.
 - **YouTube copy** — Go directly to [YouTube copy](#youtube-copy).
 
 In the commands below, set `work` to the analysis folder and `rev` to the selected revision code. Use `montage="$work/assemblies/$rev"` for the **directory** containing `registro.json`. For an older assembly, set `montage` to its actual directory.
 
+## Set up channel assets
+
+Before asking questions, check the [assets folder](../../../assets/) and any existing choices. Run the read-only inventory for the intended format. Use `--format 9x16` for portrait, omit the flag to check both, and add `--composition "$work/composition.json"` only if that file exists.
+
+```sh
+python3 .agents/skills/edit-channel-video/scripts/check_assets.py --format 16x9
+```
+
+On first setup or a new edit, **suggest creating the creator’s own design system and transitions** when they have no matching set. Explain that a shared palette, type scale and motion style keep titles, transitions and the opening label consistent across videos. Check any supplied design guidelines and local channel profiles first. An existing file or the bundled Fellyph example is not evidence that it belongs to this creator. Respect previous choices, disabled features and labels already in the recording.
+
+Ask only the applicable questions, grouped with the [editing intake](#ask-before-editing) for a new recording. Offer “Criar e salvar”, “Usar o meu” and “Seguir sem” independently for each item. For an explicit creation request, skip that choice and collect the [channel identity](#channel-identity-for-hyperframes).
+
+- **Design system** — Quer criar um design system para o seu canal, com cores, tipografia e exemplos de títulos e movimento que você possa reutilizar?
+- **Transições** — Quer criar suas próprias transições com a identidade do canal? Posso preparar uma para a volta à câmera e outra para cortes longos.
+- **Abertura** — Quer criar uma identificação animada com seu nome ou o nome do canal?
+
+Wait for the choices before creating or importing anything. A design system can stand alone. For transitions alone, use the creator’s references without requiring a new design system. Check Barras for camera returns and Pixels for long cuts. Ask about other variants only when needed. The `04-assinatura` transition is separate from the opening label. Resolve inconclusive probes before treating anything as missing.
+
+### Channel identity for HyperFrames
+
+Use one set of answers for all requested assets and formats. Check the user's instructions and the matching `assets/branding/<channel-slug>.json` first. **Ask only the missing questions together in one message**, in the user's language. If the channel is ambiguous, offer the matching profiles in the name question. Accept an existing brand guide, site, logo or CSS as a starting point.
+
+1. **Qual é o nome do canal, com a grafia exata?** When creating a label, add “Se quiser outro texto no label de abertura, qual deve aparecer?”
+2. **Quais são as cores do canal?** “Pode indicar a cor principal, as cores de apoio e a de destaque por nome, código HEX ou uma referência visual.”
+3. **Que estilo visual você quer para as animações?** “Por exemplo, minimalista com movimentos suaves, tecnológico com efeito de terminal ou colorido com cortes rápidos. Se tiver uma referência de tipografia ou movimento, pode enviar.”
+
+When creating a design system, include typography and subtitle-safe examples in the [local design guide](references/composition.md#save-and-configure-channel-assets). For setup alone, report the saved files and stop before creating a recording project. Wait for the answers before rendering. If the user asks for suggestions, propose a coordinated palette and motion style. Respect any design choices they delegate. Follow [the HyperFrames asset instructions](references/composition.md#save-and-configure-channel-assets) with the same identity for the transitions and label.
+
 ## Ask before editing
 
-Before starting a new edit, identify the available sources and read any existing choices. **Ask both applicable questions together and wait for the answers before running analysis or editing.** Let the user choose each item independently. Adapt the following Brazilian Portuguese questions to the user's language.
+Before starting a new edit, identify the available sources and read any existing choices. **Ask the applicable questions below and any missing-asset questions in one message. Wait for the answers before running analysis or editing.** Let the user choose each item independently. Adapt the Brazilian Portuguese questions to the user's language.
 
 1. **Quer que a câmera lateral acompanhe seu rosto ou prefere um enquadramento fixo, mais rápido?** Offer “Fixo” and “Acompanhar o rosto”. Omit this question if no side camera will be used. Both options preserve the full frame in full-screen shots.
 2. **Quer que eu procure dados sensíveis na tela, na fala e nas legendas e aplique as proteções desde a prévia?** Offer “Sim, revisar e proteger” and “Não, pular a revisão de privacidade”. Recommend the review for live demos, terminals and account screens. Explain that skipping it can leave private information visible or audible.
@@ -31,7 +60,7 @@ With fixed framing, use one static portrait center per camera and skip detector 
 
 ## Analyze and audit the recording
 
-For new recordings pass the answers to `analisar`. The example assumes fixed portrait framing and privacy review enabled. Substitute the actual choices. Omit `--cameras` and `--rastreamento-facial` for a screen-only project.
+For new recordings pass the tracking and privacy choices to `analisar`. Apply asset choices in `composition.json` after analysis creates the work folder. The example assumes fixed portrait framing and privacy review enabled. Substitute the actual choices. Omit `--cameras` and `--rastreamento-facial` for a screen-only project.
 
 ```sh
 work=projects/tutorial/work
@@ -61,8 +90,7 @@ Before proposing cuts, listen across both boundaries of each candidate and watch
 ### Presenter, voice and pacing
 
 - Keep a mirrored presenter thumbnail visible while showing GitHub and demonstrating the application, including tab changes and loading screens. Explicit full-camera time ranges take priority. For a fixed portrait, sample the extremes of the presenter's movement and allow room on both sides. If the interface fills the width, use the separate right column described in [composition](references/composition.md).
-- Add a brief visual dissolve when switching between screens or between camera and screen. Mark the first incoming frame in `composition.json` using `transitions_ms`. Use the source clock and verify each transition in the first assembly and the final export. Keep the narration, captions and duration unchanged. Skip ordinary scrolling, typing, cuts within the same view and camera-file boundaries with no visual change.
-
+- Review the [automatic channel transitions](references/composition.md#screen-changes-and-camera-transitions) in `plano` when enabled. With the matching local files, the first assembly includes Barras on the return to full-screen camera and Pixels for cuts removing at least five seconds. Adjust individual choices before plan approval. Use **Efeitos** in `revisar` to check each animation in the preview and verify it again in the final export.
 - Keep the presenter's real camera visible throughout every slide, including diagrams, concepts, transitions between slides and camera-file boundaries. Use a large mirrored portrait on the right. Fill the available column while leaving the text, graphics and subtitle area clear. Measure the layout and check each distinct slide as described in [composition](references/composition.md).
 - Use only the selected screen-capture narration across the entire program. Check for duplicate tracks and audible room reflections. When reducing room echo, compare quiet consonants, breaths and phrase endings at matched loudness. For quiet reverb tails the CLI supports `"reduzir_eco": true` in `_technical/fonte.json` before planning. Recheck the sound after normalization.
 - Scan the whole narration for stretched thinking sounds such as “ahhh”, “ééé” and “umm”, repeated articles, pronouns and false starts, including those omitted by Whisper. Listen in context to tell a hesitation from a meaningful vowel, emphasis, a question or a technical name. Keep the clean take, trim between words, leave natural breathing room and audition the splice. Document any hesitation kept to protect speech or a visible action.
@@ -98,7 +126,7 @@ Check flagged source frames and neighboring frames, adjust masks and rerun. Miss
 
 `plano` alone accepts pending decisions and regenerates `plano.md`. Keep supplemental review notes separately in `work/` and associate them with the printed revision.
 
-Present the updated plan with the revision code, original and estimated durations, percentage reduction, source cut ranges, time removed, resulting splice times, adjacent safe words, reasons, confidence and continuity impact. Include retained pause reasons, framing choices, the two selected options, sanitized findings and any skipped checks. Record actual coverage separately from what was requested.
+Present the updated plan with the revision code, original and estimated durations, percentage reduction, source cut ranges, time removed, resulting splice times, adjacent safe words, reasons, confidence and continuity impact. Include retained pause reasons, framing, tracking and privacy choices, transitions and opening label used or skipped, sanitized findings and any skipped checks. Record actual coverage separately from what was requested.
 
 **Wait for explicit user approval of that plan before the first assembly.** If metadata, transcript, decisions or composition change the code, regenerate and present the updated plan for approval. Reuse approval already given for the unchanged revision.
 
@@ -113,7 +141,7 @@ Reuse an existing matching assembly. Verify the 854 × 480 review file, cuts, na
 
 Use the player’s 360 px preview and review captions to check vertical titles, line breaks and face clearance. Review the strongest lean in fixed framing and both sides of each camera transition. Validate the planned screen zooms against protected UI. For approved timing and line-break revisions pass `--legendas-revisadas` to `finalizar` with an SRT that preserves every approved word. See the [caption and screen zoom workflow](../../../README.md#caption-timing-mobile-review-and-screen-zooms).
 
-**Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. After approval, follow [HyperFrames and delivery](references/delivery.md) on this same revision. Render the graphics with `efeitos --aprovar-montagem --incremental --uhd` and pass the MOV to `finalizar --camada-4k`. Never rerun `montar` just to increase resolution or use the preview as a picture source. Space interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
+**Review the assembly visually and wait for the user's approval of the montage before creating overlays or running `efeitos`.** Plan approval covers assembly only. After approval, follow [HyperFrames and delivery](references/delivery.md) on this same revision. Render the graphics with `efeitos --aprovar-montagem --incremental --uhd` and pass the MOV to `finalizar --camada-4k`. Never rerun `montar` just to increase resolution or use the preview as a picture source. Space explanatory interventions every **1 to 2 minutes**, aligned with narration. Use Higgsfield MCP only for a clear benefit. Present each proposed effect's purpose, model and cost and wait for authorization before spending credits.
 
 ### Optional 3D animation
 

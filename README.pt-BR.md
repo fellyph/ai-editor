@@ -37,13 +37,19 @@ python3 editor.py qualidade "$montagem" "$final" --frames
 
 Confira `storyboard.html` antes de renderizar e defina `final` com o caminho do MP4 entregue. A renderização incremental reutiliza clipes transparentes verificados. O editor confere os originais e recompõe tela, câmeras, assinatura, desfoques e animações diretamente em 3840 × 2160, sem montagem Full HD intermediária. A prévia fornece os tempos e a narração aprovada. Escolha sons opcionais na [biblioteca local](assets/sfx/index.html) com `sfx` e `sfx_db` (padrão −18 dB). Peça a um revisor independente que confira os PNGs de `qc-frames/` e complete a revisão audiovisual antes da entrega.
 
+Para vídeo vertical, use 1080 × 1920 na montagem e na grade de `overlays.json`. Os mesmos comandos de efeitos e finalização geram a entrega em 2160 × 3840 a partir dos originais. Para usar blocos de legenda mais curtos, acrescente `--legendas-revisadas "$montagem/montagem.srt"` a `finalizar`. A faixa selecionável e os dois arquivos de legenda mantêm os tempos e as quebras do SRT revisado. As palavras devem coincidir com as da montagem aprovada, na mesma ordem.
+
 Na exportação 4K, o editor evita decodificar intervalos longos sem câmera, pula a ampliação da tela quando o apresentador ocupa todo o quadro e verifica quadros pretos durante a codificação. Para cenas personalizadas, preserve o MOV 4K e o JSON correspondente. Repita `finalizar --camada-4k` com o mesmo encoder após alterar apenas quebras de linha, idioma da legenda ou efeitos sonoros. O editor verifica os arquivos originais e a entrega anterior, copia a imagem e compara os dados e tempos de cada pacote H.264. A nova entrega passa por medições de áudio e sincronismo. Repetir um pedido idêntico retorna a entrega verificada.
 
 Para validar uma otimização sem mudanças visuais, execute `python3 editor.py qualidade "$montagem" "$final" --comparar-video "$referencia"` com os dois MP4 em 4K. A comparação exige formato, cor, tempos de apresentação e pixels idênticos. O primeiro quadro divergente é indicado em contagem a partir de zero. O áudio da nova entrega passa pelas medições habituais. A comparação entre arquivos abrange apenas o vídeo. Consulte as [medições com o Antigravity](BENCHMARKS.md#full-length-antigravity-4k-export).
 
 ## Começar com uma gravação
 
-A [skill de edição](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) pergunta antes de começar se o retrato lateral deve acompanhar o rosto e se haverá uma revisão dedicada de privacidade. As escolhas são independentes e valem para o projeto. Sem retrato lateral, só a pergunta de privacidade se aplica.
+Peça à [skill de edição](.agents/skills/edit-channel-video/SKILL.md#set-up-channel-assets) para **configurar seu canal** antes mesmo de gravar. Ela sugere criar seu próprio design system, suas transições e uma identificação animada de abertura. Para cada item, você pode criar, usar o que já tem ou seguir sem ele. A skill usa o [nome do canal, as cores, a tipografia e o estilo de movimento](.agents/skills/edit-channel-video/SKILL.md#channel-identity-for-hyperframes) nos recursos escolhidos.
+
+O guia editável e as variáveis CSS ficam em `assets/design-system/<channel-slug>/`. O perfil em `assets/branding/` e as transições em `assets/transitions/` também ficam fora do Git. Faça um backup separado. Para conferir os recursos locais, execute `python3 .agents/skills/edit-channel-video/scripts/check_assets.py`. O [catálogo de música](assets/music/index.html) traz 16 faixas com [origem e licença](assets/music/LICENSES.md).
+
+Ao começar uma edição, a [skill](.agents/skills/edit-channel-video/SKILL.md#ask-before-editing) reúne as perguntas sobre recursos ausentes, rastreamento do rosto e revisão de privacidade. As escolhas são independentes e valem para o projeto. Sem retrato lateral, a skill pula a pergunta de rastreamento.
 
 - **Enquadramento fixo** usa um centro por câmera e dispensa o cálculo da trajetória. O rastreamento, quando solicitado, acompanha o rosto apenas no retrato lateral.
 - **Revisão de privacidade** inclui a busca por dados sensíveis na tela, na fala e nas legendas. Ao dispensá-la, você pode deixar dados expostos. O editor preserva as proteções existentes e sinaliza exposições percebidas durante a revisão normal.
@@ -174,7 +180,7 @@ Depois que o plano apresentado for aprovado explicitamente, substitua `CODIGO_DA
 python3 editor.py montar projects/tutorial/work --aprovar CODIGO_DA_REVISAO
 ```
 
-Qualquer mudança nas decisões ou na transcrição altera o código. O editor também confere o SHA-256 do original. A montagem usa a faixa de áudio selecionada da gravação, aplica transições curtas nas emendas e mede o áudio editado antes da normalização (meta: `-14 LUFS`, true peak máximo de `-1 dBTP`). O editor mede o AAC exportado e tenta um ajuste adicional quando necessário.
+Qualquer mudança nas decisões ou na transcrição altera o código. O editor também confere o SHA-256 do original. A montagem usa a faixa de áudio selecionada da gravação, suaviza o áudio nas emendas e mede o resultado antes da normalização (meta: `-14 LUFS`, true peak máximo de `-1 dBTP`). O editor mede o AAC exportado e tenta um ajuste adicional quando necessário.
 
 A pasta `projects/tutorial/work/assemblies/CODIGO_DA_REVISAO/` reúne:
 
@@ -189,6 +195,26 @@ A pasta `projects/tutorial/work/assemblies/CODIGO_DA_REVISAO/` reúne:
 Complete a revisão audiovisual do relatório assistindo às emendas, ações de interface e legendas. Confira em tamanho real o primeiro e o último quadro de cada troca no navegador, incluindo o título da aba e a barra de endereço.
 
 Para corrigir somente uma falha de mixagem, guarde o pacote anterior em uma pasta de trabalho separada e passe o caminho a `montar` com `--reusar-video PASTA`. O diretório de saída deve estar livre. O editor confere o código da revisão e o hash do MP4 antes de copiar a faixa de vídeo e refazer o áudio a partir do original. Mudanças nos cortes ou nas máscaras exigem nova renderização.
+
+### Transições automáticas do canal
+
+`plano` lista os MOVs disponíveis no computador e os tempos na fonte e na montagem. `montar` aplica **Barras** na passagem da tela, com ou sem câmera lateral, para a câmera em tela cheia. Nos demais cortes internos que removem pelo menos 5 segundos, aplica **Pixels**. O editor escolhe a versão horizontal ou vertical e centraliza a animação na emenda, preservando a narração, as legendas e a duração. Abra a montagem com `revisar` e use a aba **Efeitos** para ir ao início de cada transição.
+
+Sem uma biblioteca local, a edição mantém os cortes simples. O editor pula efeitos automáticos ausentes e exige o MOV de cada escolha explícita. Consulte [formatos, nomes e duração](.agents/skills/edit-channel-video/references/composition.md#save-and-configure-channel-assets). Para ajustar o limite ou mudar uma escolha, acrescente o campo opcional abaixo a `composition.json`. Use em `source_ms` o primeiro instante preservado na fonte, em milissegundos, após um corte ou na entrada de um segmento.
+
+```json
+{
+  "channel_transitions": {
+    "long_cut_ms": 8000,
+    "overrides": [
+      {"source_ms": 32500, "effect": "colchetes"},
+      {"source_ms": 48000, "effect": "none"}
+    ]
+  }
+}
+```
+
+Escolha `barras`, `pixels`, `colchetes`, `assinatura` ou `none`. Para desativar os MOVs, use `"channel_transitions": {"enabled": false}`. A assinatura de abertura continua independente. As escolhas manuais têm prioridade, seguidas pela volta à câmera e pelos cortes longos. O editor pula as transições automáticas sem espaço e evita sobrepor dissolvências de `transitions_ms` aos MOVs. Após ajustes, gere o plano novamente. A exportação 4K verifica os arquivos aprovados em `registro.json` e os aplica uma vez. Deixe essas transições fora de `overlays.json`.
 
 ## Efeitos visuais e animações com HyperFrames
 

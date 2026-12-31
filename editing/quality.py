@@ -10,7 +10,7 @@ from .approved_transitions import intervalo_ms, janela
 from .captions import CPS, LARGURA
 from .framing import mapear_intervalo, tamanho_montagem, transicoes_em_quadros, zooms_montagem
 from .media import assinatura, detectar_pausas, executar, ff, ler, medir, salvar, sondar
-from .plan import PERFIS, opcoes_edicao, revisao, tempo
+from .plan import PERFIS, opcoes_edicao, revisao, tabela_transicoes, tempo
 
 
 def dimensoes(video):
@@ -73,7 +73,7 @@ def revisao_legendas(cues):
 
 
 def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=None, medida=None,
-                 *, guia_silencioso=False):
+                 transicoes=(), *, guia_silencioso=False):
     streams = sondar(arquivo)["streams"]
     v = next(s for s in streams if s["codec_type"] == "video")
     a = next(s for s in streams if s["codec_type"] == "audio")
@@ -143,7 +143,15 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
     if not guia_silencioso:
         linhas += ["", "## Pausas na exportação", ""] + (descricao or ["Nenhuma acima do limite."])
     linhas += ["", "## Intervalos de imagem preta", ""]
-    linhas += [f"- {a}–{b} s" for a,b in escuros] or ["Nenhum detectado."]
+    if not escuros:
+        linhas.append("Nenhum detectado.")
+    for a, b in escuros:
+        linha = f"- {a}–{b} s"
+        for clipe in transicoes:
+            inicio, fim = intervalo_ms(clipe, composicao)
+            if float(a)*1000 < fim and float(b)*1000 > inicio:
+                linha += f" · coincide com a transição {clipe.get('effect', 'canal').capitalize()}"
+        linhas.append(linha)
     if composicao and composicao.get("blurs"):
         desfoques = []
         for bl in composicao["blurs"]:
@@ -152,12 +160,15 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
                 desfoques.append(f"- {tempo(ma)} – {tempo(mb)} · {motivo}")
         linhas += ["", "## Intervalos desfocados (privacidade)", ""]
         linhas += desfoques or ["Nenhum ativo nos trechos mantidos."]
+    linhas.extend(tabela_transicoes(transicoes))
     linhas += ["", "## Revisão audiovisual pendente", "",
                ("- [ ] Conferir o silêncio e os tempos previstos para a narração." if guia_silencioso else
                 "- [ ] Ouvir as emendas e confirmar que as palavras e respirações estão inteiras."),
                "- [ ] Verificar sincronia labial, continuidade, cliques, estados da interface e resultados.",
                "- [ ] Conferir texto, nomes próprios, termos técnicos, legibilidade e sincronismo das legendas.",
                "- [ ] Verificar sobreposições e enquadramento na resolução de entrega."]
+    if transicoes:
+        linhas.append("- [ ] Conferir entrada, cobertura da emenda e saída de cada transição do canal.")
     if meta.get("privacidade", True):
         linhas.append("- [ ] Confirmar que dados sensíveis (e-mails pessoais, chaves, tokens, notificações) estão desfocados na imagem e ausentes do áudio e das legendas.")
     else:

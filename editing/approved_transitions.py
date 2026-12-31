@@ -3,6 +3,8 @@ import re
 
 from .media import assinatura
 
+FPS_MOV = 60
+
 
 def janela(clipe, fps):
     """Intervalo semiaberto centrado no primeiro quadro da imagem de entrada."""
@@ -16,7 +18,7 @@ def janela(clipe, fps):
 
 
 def intervalo_ms(clipe, comp):
-    fps = comp["output"]["fps"] if comp else 60
+    fps = comp["output"]["fps"] if comp else FPS_MOV
     inicio, fim = janela(clipe, fps)
     return round(inicio*1000/fps), round(fim*1000/fps)
 
@@ -44,17 +46,19 @@ def conferir_transicoes(clipes, raiz, fps, mantidos):
             raise ValueError(f"A transição mudou desde a prévia aprovada: {nome}.")
 
 
-def sobrepor(entradas, filtros, base, clipes, raiz, dimensoes, fps):
+def sobrepor(entradas, filtros, base, clipes, raiz, dimensoes, fps=None):
     """Reutiliza um decodificador por MOV sem alterar o relógio da montagem."""
     grupos = {}
     for clipe in clipes:
         grupos.setdefault(clipe["path"], []).append(clipe)
     largura, altura = dimensoes
+    # Sem composição, preserve os timestamps variáveis da fonte.
+    taxa = fps or FPS_MOV
     for i, (caminho, grupo) in enumerate(grupos.items()):
         idx = entradas.count("-i")
         entradas.extend(["-stream_loop", len(grupo)-1, "-threads", 2, "-i", raiz/caminho])
         duracao = grupo[0]["duration_ms"]
-        intervalos = [janela(c, fps) for c in grupo]
+        intervalos = [janela(c, taxa) for c in grupo]
         tamanho = intervalos[0][1] - intervalos[0][0]
         pts = "N"
         anterior = 0
@@ -62,11 +66,11 @@ def sobrepor(entradas, filtros, base, clipes, raiz, dimensoes, fps):
         for j, (a, b) in enumerate(intervalos):
             pts += f"+{a-anterior}*gte(N,{j*tamanho})"
             anterior = b
-            ativos.append(f"between(n,{a},{b-1})")
+            ativos.append(f"between(n,{a},{b-1})" if fps else f"gte(t,{a}/{taxa})*lt(t,{b}/{taxa})")
         filtros.append(
             f"[{idx}:v:0]setpts=PTS-STARTPTS,fps={tamanho*1000}/{duracao},"
             f"trim=end_frame={len(grupo)*tamanho},scale={largura}:{altura}:flags=lanczos,"
-            f"setsar=1,format=yuva420p,settb=1/{fps},setpts='{pts}'[arte_{i}]"
+            f"setsar=1,format=yuva420p,settb=1/{taxa},setpts='{pts}'[arte_{i}]"
         )
         filtros.append(
             f"[{base}][arte_{i}]overlay=enable='{'+'.join(ativos)}':"

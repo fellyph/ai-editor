@@ -31,6 +31,44 @@ class TestUHD(unittest.TestCase):
         self.assertEqual(comp["blurs"][0]["w"], 400)
         self.assertEqual(self.reg["composicao"]["blurs"][0]["w"], 200)
 
+    def test_vertical_mantem_recorte_da_assinatura_e_exige_grade_compativel(self):
+        comp = self.reg["composicao"]
+        comp["output"].update(width=1080, height=1920)
+        comp["signature"] = dict(enabled=True, full_width_crop=dict(x=60, y=792, w=902, h=196))
+        with self.assertRaisesRegex(ValueError, "1080 × 1920"):
+            preparar_uhd(self.reg, self.spec)
+        master, fx = preparar_uhd(self.reg, dict(self.spec, width=1080, height=1920))
+        self.assertEqual(master["signature"], comp["signature"])
+        self.assertEqual(master["output"], dict(width=2160, height=3840, fps=10))
+        self.assertEqual((fx["width"], fx["height"]), (2160, 3840))
+
+    def test_vertical_usa_original_com_audio_da_montagem(self):
+        from editing.media import assinatura, assinatura_pcm
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp)
+            base, layer, out, fonte = (p/n for n in ("base.mp4", "alpha.mov", "out.mp4", "fonte.mp4"))
+            ff("-f", "lavfi", "-i", "color=blue:s=1080x1920:r=10:d=0.6",
+               "-f", "lavfi", "-i", "sine=d=0.6:r=48000", "-c:a", "aac", base)
+            ff("-f", "lavfi", "-i", "color=red:s=360x640:r=10:d=1", fonte)
+            ff("-f", "lavfi", "-i", "color=black@0:s=2160x3840:r=10:d=0.2,format=argb",
+               "-c:v", "qtrle", layer)
+            self.reg["fonte"].update(fonte=str(fonte), sha256=assinatura(fonte))
+            self.reg.update(sha256_montagem=assinatura(base))
+            comp = self.reg["composicao"]
+            comp["output"].update(width=1080, height=1920)
+            comp.update(segments=[], cameras=[], blurs=[])
+            spec = dict(self.spec, width=1080, height=1920)
+            renderizar_uhd(self.reg, spec, p, base, layer, out, "por", p/"graph", "libx264")
+            video = sondar(out)["streams"][0]
+            self.assertEqual((video["width"], video["height"], video["nb_frames"]), (2160, 3840, "6"))
+            self.assertEqual(assinatura_pcm(base), assinatura_pcm(out))
+            rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", out, "-vf", "scale=1:1",
+                                           "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            self.assertTrue(all(r > 220 and b < 25 for r, b in zip(rgb[::3], rgb[2::3])))
+            self.reg["fonte"]["sha256"] = "alterado"
+            with self.assertRaisesRegex(ValueError, "origem mudou"):
+                chave_imagem(self.reg, spec, p, "alfa", "libx264")
+
     def test_previa_nao_arredonda_a_mascara_do_master(self):
         from editing.framing import PREVIA, redimensionar_composicao, validar_composicao
         origem = self.reg["composicao"]

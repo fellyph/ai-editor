@@ -4,7 +4,9 @@ Start from the visually reviewed, user-approved `$montage/montagem.mp4` and its 
 
 ## Plan overlays
 
-Write `$montage/overlays.json` on the **1920 × 1080 layout grid** for 4K. Convert positions and sizes measured on the 480p preview with `x × 1920/854` and `y × 1080/480`. Use grid pixels for rings and zoom centers. Verify them against original detail. Give each beat a duration in seconds and exactly one of `start` (seconds after cuts), `source_ms` (original milliseconds) or `anchor_text` (unique phrase in the approved transcript). Recheck placement after cuts. See the [HyperFrames catalog](catalog.md) for styling, sound and timing. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
+For portrait 4K, use **1080 × 1920** for the approved assembly and the `overlays.json` grid. Omit `preview_height`. The incremental render uses `portrait-4k` for the **2160 × 3840** delivery. Check title width, captions and the opening label on a phone.
+
+For landscape 4K, write `$montage/overlays.json` on the **1920 × 1080 layout grid**. Convert positions and sizes measured on the 480p preview with `x × 1920/854` and `y × 1080/480`. Use grid pixels for rings and zoom centers. Verify them against original detail. Give each beat a duration in seconds and exactly one of `start` (seconds after cuts), `source_ms` (original milliseconds) or `anchor_text` (unique phrase in the approved transcript). Recheck placement after cuts. See the [HyperFrames catalog](catalog.md) for styling, sound and timing. Check that each overlay ends within the montage. Time interventions to speech every **1 to 2 minutes**, adjusted for shorter recordings. Keep the opening signature, side camera, controls, cursor, results and bottom subtitle area clear. Match the slide palette and check contrast.
 
 ```json
 {
@@ -26,6 +28,8 @@ Choose from the [supported types](../../../../editing/overlays.py).
 - `chapter-card` and `chapter-pill` take `number`, `total` and `title`. The card accepts `subtitle`. Use them at topic changes.
 - `comparison-card` takes `columns` with `heading` and a list of `points` per column. Use it for comparisons the presenter actually makes.
 
+Keep graphics clear of the [channel transitions](composition.md#screen-changes-and-camera-transitions) listed in `registro.json` under `transicoes`. The preview already includes them and `finalizar --camada-4k` reuses the approved MOVs. Leave them out of `overlays.json`.
+
 ## Optional 3D scenes
 
 - Inspect the approved montage frame by frame at both ends of a slide. Record the first visible frame and the first frame of the following slide. Use the difference divided by the montage frame rate for a full-slide effect. Keep short cues tied to the relevant phrase. Count a sustained scene as one intervention and avoid stacking unrelated cues over it.
@@ -45,7 +49,7 @@ python3 editor.py efeitos "$montage" --aprovar-montagem --incremental --uhd
 python3 editor.py finalizar "$montage" "$layer" --camada-4k
 ```
 
-Keep the approved 480p montage and its record in place. The editor checks source hashes, rebuilds the picture directly from the original screen and camera files, applies the approved cuts, crop, blurs, portrait and signature, and composites the native 4K layer in the same encode. The preview supplies timing and approved AAC narration. Never upscale the preview or create an intermediate Full HD video. If an original fails verification, restore the approved file or revise the plan. Re-run effects after edits to reuse unchanged transparent clips. Prefer `--encoder libx264` when output size matters. `auto` tries VideoToolbox on macOS and falls back to software.
+Keep the approved montage and its record in place. The editor checks source hashes, rebuilds the picture directly from the original screen and camera files, applies the approved cuts, crop, blurs, portrait and signature, and composites the native 4K layer in the same encode. The preview supplies timing and approved AAC narration. Never upscale the preview or create an intermediate Full HD video. If an original fails verification, restore the approved file or revise the plan. Re-run effects after edits to reuse unchanged transparent clips. Prefer `--encoder libx264` when output size matters. `auto` tries VideoToolbox on macOS and falls back to software.
 
 For custom HTML, run `python3 editor.py efeitos "$montage" --aprovar-montagem`. Use the printed scaffold directory. Repeated scaffolds preserve hand-edited files. Add `--burn-subtitles` only on explicit request.
 
@@ -58,7 +62,7 @@ From the repository root, set `hf` to the printed scaffold folder and `fps` to t
 (cd "$hf" && npx hyperframes@0.9.107 preview)
 ```
 
-For custom scenes keep the original montage times in `$spec`. In the scaffold, remove the base video and audio, set a transparent background and place the clips consecutively in spec order. Match the root duration to the sum of their frame counts divided by the frame rate. The layer must contain exactly the sum of `round(duration * fps)` for the individual clips. Check the alpha channel, 3840 × 2160 dimensions and frame rate before applying it.
+For custom scenes keep the original montage times in `$spec`. In the scaffold, remove the base video and audio, set a transparent background and place the clips consecutively in spec order. Match the root duration to the sum of their frame counts divided by the frame rate. The layer must contain exactly the sum of `round(duration * fps)` for the individual clips. Check alpha, frame rate and dimensions before applying the layer. The example uses landscape 3840 × 2160. For 2160 × 3840 use `--resolution portrait-4k`.
 
 ```sh
 (cd "$hf" && npx hyperframes@0.9.107 render --fps "$fps" --resolution 4k --format mov --output graphics.mov)
