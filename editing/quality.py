@@ -249,7 +249,8 @@ def extrair_quadros(pasta, video, reg, spec=None):
     """Extrai em uma única decodificação, sem arredondar os cortes para o keyframe."""
     pts = executar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                     "packet=pts_time", "-of", "csv=p=0", video]).stdout
-    tempos = sorted(float(t.split(",")[0])*1000 for t in pts.splitlines() if t.strip())
+    # Preserve os microssegundos do ffprobe antes da busca pelo primeiro PTS >= alvo.
+    tempos = sorted(round(float(t.split(",")[0])*1000, 3) for t in pts.splitlines() if t.strip())
     frames = amostras(reg, tempos, spec)
     if not frames:
         raise ValueError("Não há quadros para inspecionar.")

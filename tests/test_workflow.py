@@ -1,11 +1,13 @@
 """Checagens da prévia, dos intervalos de zoom e da intenção de áudio."""
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from editing.framing import validar_composicao
+from editing.media import ff, ler
 from editing.plan import relatorio
-from editing.quality import amostras, relatorio_qc, revisao_legendas
+from editing.quality import amostras, extrair_quadros, relatorio_qc, revisao_legendas
 
 
 class Fluxo(unittest.TestCase):
@@ -40,6 +42,21 @@ class Fluxo(unittest.TestCase):
             self.assertIn("Zoom de tela 2", nomes[n])
         self.assertIn("Desfoque", nomes[10])
         self.assertIn("Barras", nomes[22])
+
+    def test_pico_do_zoom_no_pts_exato_em_segundos_fracionarios(self):
+        # O ffprobe imprime 32.300000. Em ponto flutuante, 32.3 * 1000 fica
+        # abaixo do limite de 32300 ms e a busca pode avançar um quadro.
+        with tempfile.TemporaryDirectory() as nome:
+            pasta = Path(nome)
+            video = pasta/"montagem.mp4"
+            ff("-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=33", video)
+            curva = [[32000, 1, .5, .5], [32300, 2, .5, .5], [32900, 1, .5, .5]]
+            comp = validar_composicao(dict(screen_zooms=[curva]), 33000)
+            reg = dict(composicao=comp, revisao="abc", mantidos=[[0, 33000]])
+            destino, _ = extrair_quadros(pasta, video, reg)
+            pontos = [q["frame"] for q in ler(destino/"frames.json")["frames"]
+                      if "Zoom de tela 1 · ponto 2" in q["motivos"]]
+            self.assertEqual(pontos, [969])
 
     def test_qc_nunca_imprime_o_conteudo_das_legendas(self):
         linhas = list(revisao_legendas([[0, 500, "conteúdo privado " * 4], [500, 1800, "Ok"]]))

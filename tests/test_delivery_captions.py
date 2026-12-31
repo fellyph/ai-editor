@@ -94,6 +94,14 @@ class LegendasEntrega(unittest.TestCase):
         salvar(self.rev/"overlays.json", dict(overlays=[], screen_zooms=[[]]))
         self.assertEqual(Revisao(self.video).estado()["efeitos"], [])
 
+    def test_marcadores_planejados_da_montagem_nao_vazam_para_a_entrega(self):
+        item = dict(type="chapter-pill", title="Teste", number=1, total=2, start=.2, duration=.5)
+        salvar(self.rev/"overlays.json", dict(overlays=[item]))
+        self.assertEqual(Revisao(self.rev).estado()["efeitos"], [[200, "chapter-pill"]])
+        self.assertEqual(Revisao(self.dest).estado()["efeitos"], [])
+        salvar(self.dest/"overlays.json", dict(overlays=[dict(item, start=.4)]))
+        self.assertEqual(Revisao(self.dest).estado()["efeitos"], [[400, "chapter-pill"]])
+
     def test_texto_tempo_e_ordem_mesmo_com_hash_atualizado(self):
         for texto in ("Outro", "Bom dia!"):
             fim = "01,001" if texto.startswith("Bom") else "01,000"

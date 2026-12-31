@@ -88,6 +88,7 @@ def storyboard(args):
         saida = pasta/"storyboards"/chave
         if saida.exists() and spec.get("screen_zooms") and reg.get("transicoes"):
             conferir_transicoes(reg["transicoes"], RAIZ, fps, reg["mantidos"])
+        pacote = saida
         if not saida.exists():
             # A prévia inclui os zooms aprovados. Só as curvas da entrega exigem originais.
             quadros = {}
@@ -122,6 +123,13 @@ def storyboard(args):
                     quadros[n].rename(prova)
                 else:
                     ff("-ss", f"{float(n/fps):.6f}", "-i", video, "-frames:v", 1, prova)
+
+        esperadas = [f"{i}.png" for i in range(len(capturas))] + [f"zoom-{n}.png" for n in pontos]
+        for nome in esperadas:
+            imagem = pacote/nome
+            if not imagem.is_file() or not imagem.stat().st_size:
+                raise ValueError(f"Storyboard incompleto. Imagem ausente ou vazia em {imagem}.")
+        if pacote != saida:
             saida.parent.mkdir(exist_ok=True)
             pacote.rename(saida)
 

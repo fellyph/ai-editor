@@ -160,6 +160,9 @@ class Imagem(unittest.TestCase):
             storyboard(SimpleNamespace(pasta=self.p, overlays=None))
         fotos = next((self.p/"storyboards").iterdir())
         self.assertEqual({p.name for p in fotos.iterdir()}, {"zoom-10.png", "zoom-13.png"})
+        (fotos/"zoom-10.png").unlink()
+        with self.assertRaisesRegex(ValueError, "zoom-10.png"):
+            storyboard(SimpleNamespace(pasta=self.p, overlays=None))
 
     def test_storyboard_com_novo_zoom_usa_originais_verificados(self):
         from editing.storyboard import storyboard
