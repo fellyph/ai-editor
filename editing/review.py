@@ -8,7 +8,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .beats import carregar_beats
+from .approved_transitions import intervalo_ms
+from .beats import carregar_beats, efeitos_revisao
+from .framing import zooms_montagem
+from .delivery import dados_entrega
 from .media import assinatura, codificar, ff, ler, salvar, sondar
 from .paths import technical_dir
 from .plan import revisao, validar
@@ -94,12 +97,18 @@ class Revisao:
                 raise ValueError("Montagem alterada.")
             self.itens = reg["decisoes"]
             mantidos = reg["mantidos"]
-            cues = reg["legendas"]
+            cues = [] if listar else dados_entrega(self.video, reg)[0]
             self.duracao = sum(b-a for a, b in mantidos)
-            overlays = pasta/"overlays.json"
-            spec = None if listar else carregar_beats(montagem, reg, overlays if overlays.exists() else None)
-            if spec:
-                efeitos = [[round(x["start"]*1000), x["type"]] for x in spec["overlays"]]
+            if not listar:
+                spec = (carregar_beats(montagem, reg) if pasta == montagem else
+                        efeitos_revisao(montagem, reg, self.video))
+                efeitos = [[round(x["start"]*1000), x["type"]] for x in (spec or {}).get("overlays", [])]
+                for i, curva in enumerate(zooms_montagem(reg.get("composicao"), mantidos, spec), 1):
+                    efeitos.append([curva[0][0], f"Zoom de tela {i}"])
+                for clipe in reg.get("transicoes", []):
+                    inicio, _ = intervalo_ms(clipe, reg.get("composicao"))
+                    efeitos.append([inicio, "Transição · " + clipe.get("effect", "canal").capitalize()])
+                efeitos.sort(key=lambda x: x[0])
         else:
             meta = ler(self.tecnico/"fonte.json")
             if not listar:

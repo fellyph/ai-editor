@@ -11,8 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fractions import Fraction
 
-from editing.beats import carregar_beats
-from editing.framing import (PREVIA, assinaturas_visuais, montar_video_composto,
+from editing.beats import carregar_beats, efeitos_revisao
+from editing.captions import validar_termos
+from editing.delivery import dados_entrega
+from editing.framing import (GRADE, PREVIA, assinaturas_visuais, montar_video_composto,
                              tamanho_montagem, validar_composicao)
 from editing.media import (ENCODERS, assinatura, assinatura_pcm, audio_editado, detectar_pausas, ff, ler,
                            medir, normalizar_e_montar, salvar, sondar, transcrever, video_editado)
@@ -20,11 +22,12 @@ from editing.motion import grade_efeitos
 from editing.overlays import gerar_composicao_html
 from editing.paths import (ASSEMBLIES, DELIVERIES, TECHNICAL, new_revision, technical_dir,
                            validate_new_work_dir)
-from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, relatorio, revisao,
-                          revisao_projeto, validar)
+from editing.plan import (PERFIS, candidatos, exportar_legendas, legendas, ler_srt_revisado,
+                          relatorio, revisao, revisao_projeto, validar)
 from editing.quality import comparar_video, dimensoes, extrair_quadros, relatorio_qc
 from editing.privacy import ErroPrivacidade, conferir, resumo
 from editing.recovery import recuperar
+from editing.speech import SessaoWhisper
 from editing.review import janelas_revisao, revisar
 from editing.storyboard import storyboard
 from editing.sound import misturar, preparar_sons
@@ -71,6 +74,13 @@ def preparar(args):
     meta = dict(fonte=str(fonte), duracao_ms=duracao, video=v["index"],
                 audio=audio, dimensoes=dimensoes(v), sar=v.get("sample_aspect_ratio","1:1"),
                 perfil=args.perfil, limiar_db=args.limiar_db)
+    if args.duracao_alvo_ms is not None:
+        if args.duracao_alvo_ms <= 0:
+            raise ValueError("--duracao-alvo-ms deve ser positiva.")
+        meta["duracao_alvo_ms"] = args.duracao_alvo_ms
+    if args.termo_legenda:
+        validar_termos(args.termo_legenda)
+        meta["termos_legenda"] = args.termo_legenda
     for campo in ("rastreamento_facial", "privacidade"):
         escolha = getattr(args, campo)
         if escolha is not None:
@@ -94,17 +104,19 @@ def preparar(args):
         # e das pausas e pode começar antes do fim da sincronização.
         with ThreadPoolExecutor(max_workers=1 if args.sequencial else 4) as pool:
             digest = pool.submit(executar_etapa, "sha256", assinatura, fonte)
-            fala = pool.submit(executar_etapa, "transcricao", transcrever,
-                               fonte, audio, tecnico, modelo, args.idioma, args.cpu)
+            whisper = SessaoWhisper()
             silencios = pool.submit(executar_etapa, "pausas", detectar_pausas,
                                     fonte, audio, minimo/1000, args.limiar_db, duracao)
+            fala = pool.submit(executar_etapa, "transcricao", transcrever,
+                               fonte, audio, tecnico, modelo, args.idioma, args.cpu, whisper,
+                               silencios.result if args.reiniciar_apos_pausa else None)
             if cameras:
                 sync = pool.submit(executar_etapa, "sync", _alinhar, fonte, audio, cameras)
             palavras, pausas = fala.result(), silencios.result()
             if not args.sem_recuperacao:
                 recuperacao = pool.submit(executar_etapa, "recuperacao", recuperar,
                                          tecnico, palavras, pausas, duracao, modelo,
-                                         args.idioma, args.cpu, args.vocabulario)
+                                         args.idioma, args.cpu, args.vocabulario, whisper)
                 palavras, tentativas = recuperacao.result()
                 if tentativas:
                     total = sum(x["estado"] == "proposta" for x in tentativas)
@@ -123,14 +135,14 @@ def preparar(args):
         salvar(projeto/"decisoes.json", itens)
         comp = carregar_composicao(projeto, duracao)
         codigo = revisao_projeto(meta, palavras, itens, comp)
-        (projeto/"plano.md").write_text(relatorio(meta, itens, [], codigo), encoding="utf-8")
+        (projeto/"plano.md").write_text(relatorio(meta, itens, [], codigo, comp, [(0, duracao)]), encoding="utf-8")
         janelas = janelas_revisao(itens, [(0, duracao)])
         revisao_inicial = dict(candidatos=len(itens), janelas=len(janelas["janelas"]),
                                contexto_ms=janelas["contexto_ms"], individual_ms=janelas["individual_ms"],
                                agrupado_ms=janelas["agrupado_ms"])
         salvar(tecnico/"analysis-timings.json", dict(
             paralelo=not args.sequencial, total_s=round(perf_counter()-inicio, 4),
-            etapas=etapas, revisao_inicial=revisao_inicial))
+            etapas=etapas, revisao_inicial=revisao_inicial, whisper=whisper.resumo()))
         # Reserva exclusiva. Falhas anteriores a este ponto não deixam análise parcial.
         args.pasta.mkdir()
         for arquivo in projeto.iterdir():
@@ -161,8 +173,8 @@ def privacidade(args):
 def plano(args):
     meta, palavras, itens = carregar(args.pasta)
     comp = carregar_composicao(args.pasta, meta["duracao_ms"])
-    cortes, _ = validar(meta, palavras, itens)
-    md = relatorio(meta, itens, cortes, revisao_projeto(meta, palavras, itens, comp))
+    cortes, mantidos = validar(meta, palavras, itens)
+    md = relatorio(meta, itens, cortes, revisao_projeto(meta, palavras, itens, comp), comp, mantidos)
     # Substituição atômica preserva qualquer arquivo externo referenciado por um link.
     with tempfile.NamedTemporaryFile(mode="w", dir=args.pasta, delete=False, encoding="utf-8") as f:
         f.write(md)
@@ -177,10 +189,15 @@ def montar(args):
     if args.aprovar != codigo:
         raise ValueError("A revisão mudou ou está incorreta. Gere e apresente o plano atualizado.")
     cortes, mantidos = validar(meta, palavras, itens, aprovar=True)
+    plano_aprovado = relatorio(meta, itens, cortes, codigo, comp, mantidos)
     if assinatura(Path(meta["fonte"])) != meta["sha256"]:
         raise ValueError("O arquivo de origem mudou desde a análise.")
-    originais = (assinaturas_visuais(comp, RAIZ)
-                 if comp and tamanho_montagem(comp) == PREVIA else None)
+    registro = ler(args.reusar_video/"registro.json") if args.reusar_video else None
+    # Uma cópia de áudio de uma montagem HD antiga não comprova os originais.
+    verificar = comp and (tamanho_montagem(comp) == PREVIA or
+                          (tamanho_montagem(comp) == GRADE and
+                           (registro is None or "sha256_visuais" in registro)))
+    originais = assinaturas_visuais(comp, RAIZ) if verificar else None
     saida = new_revision(args.pasta, ASSEMBLIES, codigo)
     saida.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp:
@@ -190,7 +207,6 @@ def montar(args):
         audio, video = trabalho/"audio.flac", trabalho/"imagem.mp4"
         audio_editado(meta, mantidos, itens, audio, trabalho/"audio.ffscript")
         if args.reusar_video:
-            registro = ler(args.reusar_video/"registro.json")
             video = args.reusar_video/"montagem.mp4"
             if registro["revisao"] != codigo or assinatura(video) != registro["sha256_montagem"]:
                 raise ValueError("A imagem a reutilizar não corresponde à montagem desta revisão.")
@@ -206,7 +222,7 @@ def montar(args):
         for resto in pacote.glob("mix-*.mp4"):
             resto.unlink()
         v_mp4 = next(s for s in sondar(mp4)["streams"] if s["codec_type"] == "video")
-        cues = legendas(palavras, mantidos)
+        cues = legendas(palavras, mantidos, termos=meta.get("termos_legenda", ()))
         exportar_legendas(pacote, cues)
         reg = dict(
             revisao=codigo,
@@ -222,7 +238,7 @@ def montar(args):
         if originais is not None:
             reg["sha256_visuais"] = originais
         salvar(pacote/"registro.json", reg)
-        (pacote/"plano-aprovado.md").write_text(relatorio(meta, itens, cortes, codigo), encoding="utf-8")
+        (pacote/"plano-aprovado.md").write_text(plano_aprovado, encoding="utf-8")
         (pacote/"qualidade.md").write_text(
             relatorio_qc(mp4, meta, itens, mantidos, cues, composicao=comp), encoding="utf-8"
         )
@@ -289,6 +305,12 @@ def efeitos(args):
         raise ValueError("O vídeo difere da montagem registrada.")
     saida = args.pasta/"hyperframes"
     overlays_spec = carregar_beats(args.pasta, reg, args.overlays, obrigatorio=bool(args.camada or args.incremental))
+    if overlays_spec and not overlays_spec["overlays"] and (
+            overlays_spec.get("screen_zooms") or (reg.get("composicao") or {}).get("screen_zooms")):
+        raise ValueError("Para ampliar somente a tela, use finalizar --camada-4k sem fornecer um MOV.")
+    if ((overlays_spec or {}).get("screen_zooms") and (args.camada or args.incremental)
+            and not (args.somente_camada or args.uhd)):
+        raise ValueError("screen_zooms adicionais exigem a camada UHD e finalizar --camada-4k.")
     if args.incremental and any("scene" in x for x in overlays_spec["overlays"]):
         raise ValueError("Cena personalizada requer o scaffold editável e --camada para preservar o JavaScript.")
     if args.camada or args.incremental:
@@ -339,22 +361,18 @@ def efeitos(args):
 
 def qualidade(args):
     reg = ler(args.pasta/"registro.json")
-    comp = reg.get("composicao")
-    entrega = args.video.with_name("exportacao-4k.json")
-    if entrega.exists() and ler(entrega)["sha256_video"] == assinatura(args.video):
-        comp = dict(comp, output=ler(entrega)["output"])
-        comp.pop("preview_height", None)
+    cues, comp = dados_entrega(args.video, reg)
     pretos = None
     if args.frames:
-        snapshot = args.video.with_name("overlays.json")
-        spec = carregar_beats(args.pasta, reg, args.overlays or (snapshot if snapshot.is_file() else None))
+        spec = efeitos_revisao(args.pasta, reg, args.video, args.overlays)
         destino, pretos = extrair_quadros(args.pasta, args.video, reg, spec)
         print("Quadros para revisão em", destino)
     if args.comparar_video:
         quantidade, pretos = comparar_video(args.video, args.comparar_video)
         print(f"Todos os {quantidade} quadros decodificados e seus tempos coincidem com a referência.")
     print(relatorio_qc(args.video, reg["fonte"], reg["decisoes"], reg["mantidos"],
-                       reg["legendas"], composicao=comp, escuros=pretos))
+                       cues, composicao=comp, escuros=pretos,
+                       guia_silencioso=getattr(args, "guia_silencioso", False)))
 
 
 def _blocos_legenda(arquivo):
@@ -375,18 +393,24 @@ def finalizar(args):
     base = args.pasta/"montagem.mp4"
     if assinatura(base) != reg["sha256_montagem"]:
         raise ValueError("A montagem de referência mudou.")
-    video = next(s for s in sondar(args.video)["streams"] if s["codec_type"] == "video")
     streams = sondar(base)["streams"]
     ref = next(s for s in streams if s["codec_type"] == "video")
     voz = next(s for s in streams if s["codec_type"] == "audio")
-    tolerancia = 1 / float(Fraction(video["avg_frame_rate"])) + .001
-    if not args.camada_4k and abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
-        raise ValueError("A duração da composição difere da montagem aprovada. Revise a linha do tempo.")
+    if not args.camada_4k:
+        if args.video is None:
+            raise ValueError("Informe o vídeo renderizado da composição.")
+        video = next(s for s in sondar(args.video)["streams"] if s["codec_type"] == "video")
+        tolerancia = 1 / float(Fraction(video["avg_frame_rate"])) + .001
+        if abs(float(video["duration"]) - float(ref["duration"])) > tolerancia:
+            raise ValueError("A duração da composição difere da montagem aprovada. Revise a linha do tempo.")
     comp = reg.get("composicao")
-    sha = assinatura(args.video)
+    sha = assinatura(args.video) if args.video else "sem-camada"
+    srt = getattr(args, "legendas_revisadas", None)
+    if srt:
+        reg["legendas"] = ler_srt_revisado(srt, reg["legendas"], sum(b-a for a,b in reg["mantidos"]))
     codigo = sha[:16]
-    recibo = args.video.with_suffix(".json")
-    if args.video.stem.startswith("efeitos-") and recibo.is_file():
+    recibo = args.video.with_suffix(".json") if args.video else None
+    if recibo and args.video.stem.startswith("efeitos-") and recibo.is_file():
         dados = ler(recibo)
         if dados["sha256"] != sha or dados["montagem"] != reg["sha256_montagem"]:
             raise ValueError("A composição visual foi alterada.")
@@ -398,13 +422,19 @@ def finalizar(args):
             spec = novo
     else:
         spec = carregar_beats(args.pasta, reg, args.overlays, obrigatorio=args.camada_4k)
+    if not args.video and (spec["overlays"] or not (
+            spec.get("screen_zooms") or (comp or {}).get("screen_zooms"))):
+        raise ValueError("Informe o MOV da camada UHD, exceto para zooms de tela sem artes.")
+    if (spec or {}).get("screen_zooms") and not args.camada_4k:
+        raise ValueError("Use finalizar --camada-4k para aplicar os screen_zooms da entrega.")
     sons = preparar_sons(spec, float(voz["duration"]))
     anterior = None
     controle = {}
     if args.camada_4k:
         from editing.uhd import chave_imagem, imagem_verificada, pacotes_video, preparar_uhd, renderizar_uhd
         chave = chave_imagem(reg, parte_visual(spec), RAIZ, sha, args.encoder)
-        legendas_base = [assinatura(args.pasta/nome) if (args.pasta/nome).is_file() else None
+        legendas_base = ["srt-revisado-v1"] if srt else [
+                         assinatura(args.pasta/nome) if (args.pasta/nome).is_file() else None
                          for nome in ("legendas.srt", "legendas.vtt")]
         codigo = revisao([chave, reg["revisao"], reg["legendas"], legendas_base, args.idioma_legenda, sons])
         anterior = imagem_verificada(args.pasta, chave, codigo)
@@ -417,6 +447,8 @@ def finalizar(args):
             print(f"Entrega UHD existente verificada em {pasta.resolve()}.")
             print(relatorio_pos_entrega(args.pasta), end="")
             return
+    elif srt:
+        codigo = revisao([reg["sha256_montagem"], codigo, args.idioma_legenda, sons, reg["legendas"]])
     elif sons:
         codigo = revisao([reg["sha256_montagem"], codigo, args.idioma_legenda, sons])
     saida = new_revision(args.pasta, DELIVERIES, codigo)
@@ -424,11 +456,11 @@ def finalizar(args):
     with tempfile.TemporaryDirectory(dir=saida.parent) as tmp, ThreadPoolExecutor(max_workers=4) as pool:
         pacote = Path(tmp)/"delivery"
         pacote.mkdir()
-        exportar_legendas(pacote, reg["legendas"])
+        exportar_legendas(pacote, reg["legendas"], preservar_linhas=bool(srt))
         # Preserve a divisão revisada das linhas sem aceitar novos textos ou tempos.
         for nome in ("legendas.srt", "legendas.vtt"):
             revisada = args.pasta/nome
-            if revisada.is_file() and list(_blocos_legenda(revisada)) == list(_blocos_legenda(pacote/nome)):
+            if not srt and revisada.is_file() and list(_blocos_legenda(revisada)) == list(_blocos_legenda(pacote/nome)):
                 shutil.copyfile(revisada, pacote/nome)
         final = pacote/"final.mp4"
         audio = misturar(base, sons, Path(tmp), voz["duration"], voz["channels"])
@@ -464,7 +496,7 @@ def finalizar(args):
             pcm_final = pool.submit(assinatura_pcm, final)
         recibo_final = dict(
             revisao=reg.get("revisao", args.pasta.name), sha256_montagem=reg["sha256_montagem"],
-            sha256_video=assinatura(final),
+            sha256_video=assinatura(final), srt_revisado=bool(srt),
             legendas={nome: assinatura(pacote/nome) for nome in ("legendas.srt", "legendas.vtt")})
         if args.camada_4k:
             recibo_final.update(output=comp["output"], imagem=chave, pretos=controle["pretos"])
@@ -499,7 +531,12 @@ def main():
     p.add_argument("--modelo", type=Path, default=RAIZ/"models"/"ggml-base.bin")
     p.add_argument("--idioma", default="pt")
     p.add_argument("--cpu", action="store_true", help="desativar GPU no whisper-cli")
+    p.add_argument("--reiniciar-apos-pausa", action="store_true",
+                   help="experimental: reiniciar o Whisper no fim de uma pausa inicial longa")
     p.add_argument("--sem-recuperacao", action="store_true", help="usar só a primeira transcrição")
+    p.add_argument("--duracao-alvo-ms", type=int, help="comparar a duração planejada com a meta do clipe")
+    p.add_argument("--termo-legenda", action="append", metavar="NOME",
+                   help="preferir manter juntas as palavras de um nome ou termo técnico (repetível)")
     p.add_argument("--vocabulario", default="", help="termos públicos para orientar a recuperação")
     p.add_argument("--limiar-db", type=float, default=-35)
     p.add_argument("--audio", type=int, help="índice da faixa entre as faixas de áudio, começando em zero")
@@ -544,8 +581,10 @@ def main():
     p.set_defaults(func=efeitos)
     p = sub.add_parser("finalizar", help="combinar a composição visual com o áudio aprovado")
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
-    p.add_argument("video", type=Path, help="composição renderizada na mesma linha do tempo")
+    p.add_argument("video", type=Path, nargs="?", help="vídeo ou MOV (opcional para zooms sem artes em 4K)")
     p.add_argument("--overlays", type=Path, help="especificação de efeitos para esta entrega")
+    p.add_argument("--legendas-revisadas", type=Path, metavar="ARQUIVO.srt",
+                   help="usar tempos e quebras do SRT revisado, mantendo as palavras aprovadas")
     p.add_argument("--camada-4k", action="store_true",
                    help="usar como vídeo de entrada um MOV de efeitos UHD compactados e recompor as câmeras")
     p.add_argument("--encoder", choices=ENCODERS, default="auto")
@@ -556,6 +595,8 @@ def main():
     p.add_argument("pasta", type=Path, help="pasta da montagem de referência")
     p.add_argument("video", type=Path)
     p.add_argument("--frames", action="store_true", help="extrair PNGs e índice de eventos para revisão")
+    p.add_argument("--guia-silencioso", action="store_true",
+                   help="conferir silêncio intencional de uma guia para narração")
     p.add_argument("--comparar-video", type=Path, metavar="REFERENCIA.mp4",
                    help="exigir pixels e tempos de apresentação idênticos aos de outro MP4")
     p.add_argument("--overlays", type=Path)

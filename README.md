@@ -66,7 +66,7 @@ With tracking selected, a camera can include `"face_track_x": [[10000, 2020], [1
 
 ### Acceleration and local review
 
-Whisper uses its default accelerator (Metal on supported Macs) and retries on CPU after failure. Use `analisar --cpu` for a CPU-only run. Video encoding in `montar`, compact `efeitos` and UHD `finalizar` accepts `--encoder auto|videotoolbox|libx264`. The default `auto` tries hardware H.264 on macOS and falls back to libx264. Explicit hardware selection reports failures. Ordinary finalization copies the video stream. Use `libx264` when file size matters. See [measurements and limitations](BENCHMARKS.md).
+Whisper tries hardware acceleration by default. A recognized GPU initialization or allocation failure switches the remaining analysis to CPU. Use `analisar --cpu` to force it. Check `whisper` in `_technical/analysis-timings.json` for backend, timing and sanitized failure categories. For an experimental restart, `--reiniciar-apos-pausa` processes both parts separately, splitting two seconds before the end of the first pause of at least 15 seconds ending in the first minute. It preserves all samples and source times. Review both sides of the split and keep selective recovery enabled. Video encoding in `montar`, compact `efeitos` and UHD `finalizar` accepts `--encoder auto|videotoolbox|libx264`. The default `auto` tries hardware H.264 on macOS and falls back to libx264. Explicit hardware selection reports failures. Ordinary finalization copies the video stream. Use `libx264` when file size matters. See [measurements and limitations](BENCHMARKS.md).
 
 ```sh
 python3 editor.py revisar projects/tutorial/work
@@ -150,6 +150,26 @@ The folder `projects/tutorial/work/assemblies/REVISION_CODE/` contains:
 Finish the audiovisual QC checklist by watching splices, UI actions, and subtitles. Check the first and last frames of browser transitions at full size, including the tab title and address bar.
 
 For an audio-only retry after a failed mix, keep the previous package in a separate working directory and pass its path to `montar` with `--reusar-video PATH`. The output directory must be free. The editor checks the revision code and MP4 hash before copying the video stream and rebuilding the audio from the source. Changes to cuts or masks require a fresh render.
+
+### Caption timing, mobile review and screen zooms
+
+On a new analysis, repeat `--termo-legenda "Product Name"` for names to keep together. For a short with a known target, add `--duracao-alvo-ms 30000`. The plan shows the difference in milliseconds without making cuts. It lists camera, mask, transition and zoom intervals on the edited timeline. Check the smallest interface label at phone size and hide floating controls before recording.
+
+New assemblies balance caption lines and reading time. QC flags cues shorter than one second, above 20 characters per second or beyond two 38-character lines. Open the assembly or delivery with `revisar` and toggle **Prévia de celular** and **Legendas da revisão** to check line breaks and face clearance. Use `qualidade --guia-silencioso` only for an intentionally silent voice-over guide. This check flags unexpected audio. Narrated masters retain normal loudness and peak checks.
+
+To revise timing or breaks, pass `--legendas-revisadas path/to/reviewed.srt` to `finalizar`. Words, order and punctuation must match. Cues must be in bounds and may not overlap. The new delivery includes SRT, VTT and a selectable track. Both the player and QC verify the delivery receipt. With the same picture and encoder, UHD can reuse verified video packets.
+
+Use top-level `screen_zooms` in `composition.json` for the first preview. Add only **new** curves to `overlays.json` after assembly approval. Each point is `[source_ms, scale, anchor_x, anchor_y]`. Scale runs from 1 to 3, with 1 at each end. Anchors are fractions from 0 to 1 of the protected screen, before inserting the camera. Each curve needs at least three distinct frames in one retained screen segment. Avoid overlapping curves, cuts, full-camera shots and simultaneous whole-picture zooms.
+
+```json
+{
+  "width": 1920, "height": 1080, "overlays": [],
+  "screen_zooms": [[[5000, 1, 0.3, 0.4], [5600, 2, 0.3, 0.4],
+                    [7100, 2, 0.3, 0.4], [7700, 1, 0.3, 0.4]]]
+}
+```
+
+With this zoom-only `overlays.json`, run `python3 editor.py storyboard "$montagem"`, then `python3 editor.py finalizar "$montagem" --camada-4k`. With graphics, supply the UHD layer as usual. Keep originals and any recorded transition MOVs available for verification. A legacy assembly without camera or signature hashes may need a new approved assembly before adding a zoom. Check motion, masks and the side portrait in playback as well as the deduplicated frames from `qualidade --frames`.
 
 ## Visual Effects and Animations with HyperFrames
 

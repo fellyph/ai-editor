@@ -97,6 +97,17 @@ class Analise(unittest.TestCase):
             editor.main()
         return work
 
+    def test_opcoes_de_fala_e_meta_do_clipe(self):
+        work = self.analisar("teste", "--sequencial", "--reiniciar-apos-pausa",
+                             "--termo-legenda", "Nome Técnico", "--duracao-alvo-ms", "30000")
+        meta = ler(work/"_technical/fonte.json")
+        self.assertEqual(meta["termos_legenda"], ["Nome Técnico"])
+        self.assertEqual(meta["duracao_alvo_ms"], 30000)
+        self.assertIn("Meta do clipe", (work/"plano.md").read_text())
+        self.assertIn("whisper", ler(work/"_technical/analysis-timings.json"))
+        self.assertIs(editor.transcrever.call_args.args[-2], self.recuperar.call_args.args[-1])
+        self.assertEqual(editor.transcrever.call_args.args[-1](), self.pausas)
+
     def test_nova_analise_valida_destino_antes_de_processar_a_fonte(self):
         with patch.object(editor, "RAIZ", self.root):
             with self.assertRaisesRegex(SystemExit, "projects/<slug>/work"):

@@ -16,6 +16,7 @@ from editing.plan import item, revisao_projeto
 from editing.quality import amostras, extrair_quadros
 from editing.review import Revisao, servidor
 from editing.sound import misturar, preparar_sons
+from editing.speech import FalhaWhisper
 from editing.storyboard import storyboard
 
 
@@ -57,7 +58,9 @@ class Aceleracao(Pasta):
     def test_whisper_sem_gpu_so_se_falhar_ou_for_solicitado(self):
         salvar(self.tecnico/"whisper.json", {"transcription": [
             {"text":" Marca", "offsets":{"from":100, "to":400}}]})
-        for cpu, resultados in [(False,[None]), (False,[ValueError("Metal"),None]), (True,[None])]:
+        gpu = FalhaWhisper("ggml_metal_buffer_init: failed to allocate buffer")
+        ok = SimpleNamespace(stderr="")
+        for cpu, resultados in [(False,[ok]), (False,[gpu,ok]), (True,[ok])]:
             with patch("editing.media.ff"), patch("editing.media.executar", side_effect=resultados) as run:
                 self.assertEqual(transcrever("x", 1, self.tecnico, "modelo", "pt", cpu)[0]["texto"], "Marca")
                 self.assertEqual(["-ng" in call.args[0] for call in run.call_args_list],

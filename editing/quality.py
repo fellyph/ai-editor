@@ -6,7 +6,9 @@ import tempfile
 import re
 from fractions import Fraction
 
-from .framing import mapear_intervalo, tamanho_montagem, transicoes_em_quadros
+from .approved_transitions import intervalo_ms, janela
+from .captions import CPS, LARGURA
+from .framing import mapear_intervalo, tamanho_montagem, transicoes_em_quadros, zooms_montagem
 from .media import assinatura, detectar_pausas, executar, ff, ler, medir, salvar, sondar
 from .plan import PERFIS, opcoes_edicao, revisao, tempo
 
@@ -53,7 +55,25 @@ def comparar_video(video, referencia):
     return len(registros), intervalos_pretos(resultado.stderr)
 
 
-def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=None, medida=None):
+def revisao_legendas(cues):
+    """Sinaliza exceções de leitura sem repetir a fala no relatório."""
+    rapidas, curtas, longas = [], [], []
+    for i, (a, b, texto) in enumerate(cues, 1):
+        if 1000*len(texto) > CPS*(b-a):
+            rapidas.append(i)
+        if b-a < 1000:
+            curtas.append(i)
+        if len(texto.splitlines()) > 2 or any(len(l) > LARGURA for l in texto.splitlines()):
+            longas.append(i)
+    for motivo, indices in ((f"Acima de {CPS} caracteres/s", rapidas),
+                             ("Abaixo de 1 s", curtas),
+                             (f"Mais de duas linhas ou acima de {LARGURA} caracteres por linha", longas)):
+        if indices:
+            yield f"- {motivo} · {len(indices)} · blocos " + ", ".join(map(str, indices))
+
+
+def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=None, medida=None,
+                 *, guia_silencioso=False):
     streams = sondar(arquivo)["streams"]
     v = next(s for s in streams if s["codec_type"] == "video")
     a = next(s for s in streams if s["codec_type"] == "audio")
@@ -69,7 +89,10 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
     problemas = []
     if max(abs(dv-da), abs(esperado-dv), abs(esperado-da), deslocamento) > tolerancia:
         problemas.append("Duração ou início das trilhas fora da tolerância. Conferir a sincronia.")
-    if not math.isfinite(loud) or abs(loud+14) > .5 or pico > -1:
+    if guia_silencioso:
+        if not (loud == pico == -math.inf):
+            problemas.append("Há áudio ou medição inválida em uma guia declarada silenciosa.")
+    elif not all(map(math.isfinite, (loud, pico))) or abs(loud+14) > .5 or pico > -1:
         problemas.append("Loudness ou true peak fora da meta ou sem medição finita.")
     dim_esperada = (
         list(tamanho_montagem(composicao))
@@ -86,7 +109,7 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
         preto = ff("-i", arquivo, "-map", f"0:{v['index']}", "-vf", DETECTOR,
                    "-an", "-f", "null", "-").stderr
         escuros = intervalos_pretos(preto)
-    pausas = detectar_pausas(arquivo, a["index"], PERFIS[meta["perfil"]][0]/1000, meta["limiar_db"])
+    pausas = [] if guia_silencioso else detectar_pausas(arquivo, a["index"], PERFIS[meta["perfil"]][0]/1000, meta["limiar_db"])
     descricao = []
     for inicio,fim in pausas:
         motivos = set()
@@ -110,10 +133,15 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
               f"- Diferença A/V · {abs(dv-da):.3f} s · diferença no início {deslocamento:.3f} s · tolerância {tolerancia:.3f} s.",
               f"- Duração planejada · {esperado:.3f} s.",
               f"- Áudio medido após codificação · {loud:.2f} LUFS · {pico:.2f} dBTP.",
-              f"- Legendas da montagem · {len(cues)} entradas.",
+              f"- Legendas · {len(cues)} " + ("entrada." if len(cues) == 1 else "entradas."),
               *(f"- {opcao}" for opcao in opcoes_edicao(meta)), "", "## Ocorrências técnicas", ""]
+    if guia_silencioso:
+        linhas[4:4] = ["Guia silenciosa para narração · verificar sincronismo e marcações de fala.", ""]
     linhas += [f"- {p}" for p in problemas] or ["Nenhum desvio nas medições automáticas."]
-    linhas += ["", "## Pausas na exportação", ""] + (descricao or ["Nenhuma acima do limite."])
+    if alertas := list(revisao_legendas(cues)):
+        linhas += ["", "## Legendas para conferir", "", *alertas]
+    if not guia_silencioso:
+        linhas += ["", "## Pausas na exportação", ""] + (descricao or ["Nenhuma acima do limite."])
     linhas += ["", "## Intervalos de imagem preta", ""]
     linhas += [f"- {a}–{b} s" for a,b in escuros] or ["Nenhum detectado."]
     if composicao and composicao.get("blurs"):
@@ -125,7 +153,8 @@ def relatorio_qc(arquivo, meta, itens, mantidos, cues, composicao=None, escuros=
         linhas += ["", "## Intervalos desfocados (privacidade)", ""]
         linhas += desfoques or ["Nenhum ativo nos trechos mantidos."]
     linhas += ["", "## Revisão audiovisual pendente", "",
-               "- [ ] Ouvir as emendas e confirmar que as palavras e respirações estão inteiras.",
+               ("- [ ] Conferir o silêncio e os tempos previstos para a narração." if guia_silencioso else
+                "- [ ] Ouvir as emendas e confirmar que as palavras e respirações estão inteiras."),
                "- [ ] Verificar sincronia labial, continuidade, cliques, estados da interface e resultados.",
                "- [ ] Conferir texto, nomes próprios, termos técnicos, legibilidade e sincronismo das legendas.",
                "- [ ] Verificar sobreposições e enquadramento na resolução de entrega."]
@@ -161,11 +190,33 @@ def amostras(reg, tempos, spec=None):
     marcar(0, "Início")
     marcar(len(tempos)-1, "Fim")
     comp = reg.get("composicao") or {}
+    transicoes = reg.get("transicoes", [])
     if comp.get("transitions_ms"):
-        for i, (a, b) in enumerate(transicoes_em_quadros(comp, reg["mantidos"]), 1):
+        for i, (a, b) in enumerate(transicoes_em_quadros(comp, reg["mantidos"], transicoes), 1):
             marcar(a-1, f"Transição {i} · antes")
             marcar((a+b)//2, f"Transição {i} · meio")
             marcar(b+1, f"Transição {i} · depois")
+    for clipe in transicoes:
+        nome = f"Transição · {clipe.get('effect', 'canal').capitalize()}"
+        if comp:
+            a, b = janela(clipe, comp["output"]["fps"])
+            marcar(a-1, nome+" · antes")
+            marcar(a+(b-a)//4, nome+" · entrada")
+            marcar((a+b)//2, nome+" · emenda")
+            marcar(b-1-(b-a)//4, nome+" · saída")
+            marcar(b, nome+" · depois")
+        else:
+            intervalo(*intervalo_ms(clipe, comp), nome, True)
+    for i, curva in enumerate(zooms_montagem(comp, reg["mantidos"], spec), 1):
+        nome = f"Zoom de tela {i}"
+        indices = [bisect_left(tempos, ms) for ms, *_ in curva]
+        marcar(indices[0]-1, nome+" · antes")
+        for j, (a, b) in enumerate(zip(indices, indices[1:])):
+            marcar(a, nome+f" · ponto {j+1}")
+            movimento = curva[j][1:] != curva[j+1][1:]
+            marcar((a+b)//2, nome+(" · movimento" if movimento else " · leitura"))
+        marcar(indices[-1]-1, nome+" · último")
+        marcar(indices[-1], nome+" · saída")
     sig = comp.get("signature") or {}
     if sig.get("enabled"):
         intervalo(0, sig["duration_s"]*1000, "Assinatura", True)
@@ -198,7 +249,8 @@ def extrair_quadros(pasta, video, reg, spec=None):
     """Extrai em uma única decodificação, sem arredondar os cortes para o keyframe."""
     pts = executar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                     "packet=pts_time", "-of", "csv=p=0", video]).stdout
-    tempos = sorted(float(t.split(",")[0])*1000 for t in pts.splitlines() if t.strip())
+    # Preserve os microssegundos do ffprobe antes da busca pelo primeiro PTS >= alvo.
+    tempos = sorted(round(float(t.split(",")[0])*1000, 3) for t in pts.splitlines() if t.strip())
     frames = amostras(reg, tempos, spec)
     if not frames:
         raise ValueError("Não há quadros para inspecionar.")

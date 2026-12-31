@@ -2,7 +2,7 @@
 import re
 from copy import deepcopy
 
-from .framing import mapear_intervalo
+from .framing import mapear_intervalo, zooms_montagem
 from .media import ler
 from .overlays import validar_overlays
 from .paths import technical_dir
@@ -61,4 +61,16 @@ def carregar_beats(pasta, reg, arquivo=None, *, obrigatorio=False):
         # A transcrição de trabalho pode ter sido revisada desde a montagem.
         if revisao_projeto(reg["fonte"], palavras, reg["decisoes"], reg.get("composicao")) != reg["revisao"]:
             raise ValueError("Transcrição diferente da aprovada. Use source_ms ou restaure a revisão.")
-    return resolver(spec, reg["mantidos"], palavras)
+    resolvido = resolver(spec, reg["mantidos"], palavras)
+    zooms_montagem(reg.get("composicao"), reg["mantidos"], resolvido)
+    return resolvido
+
+
+def efeitos_revisao(montagem, reg, video, arquivo=None):
+    """Uma entrega antiga nunca herda o plano de efeitos de outra revisão."""
+    if arquivo:
+        return carregar_beats(montagem, reg, arquivo)
+    if video.name == "montagem.mp4":
+        return None
+    snapshot = video.with_name("overlays.json")
+    return carregar_beats(montagem, reg, snapshot) if snapshot.is_file() else None

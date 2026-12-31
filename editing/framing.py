@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 
-from .media import assinatura, codificar, segundos, sondar
+from .approved_transitions import conferir_transicoes, janela, sobrepor
+from .media import argumentos_composicao, assinatura, codificar, segundos, sondar
 
 LAYOUTS_VALIDOS = ("fullscreen_cam", "screen_pip", "fullscreen_screen")
 CANTOS_PIP_VALIDOS = ("bottom_right", "top_right", "side_right")
@@ -219,7 +220,10 @@ def validar_composicao(comp: dict, duracao_ms: int) -> dict:
         _exigir_int(ms, "transitions_ms", minimo=0, maximo=duracao_ms-1)
     if trocas != sorted(set(trocas)):
         raise ValueError("transitions_ms deve estar em ordem e sem repetições.")
+    zooms = comp.get("screen_zooms", [])
+    _validar_zooms(zooms, duracao_ms)
     return {
+        **({"screen_zooms": zooms} if zooms else {}),
         **({"transitions_ms": trocas} if trocas else {}),
         **({"preview_height": PREVIA[1]} if "preview_height" in comp else {}),
         "output": output,
@@ -269,6 +273,24 @@ def assinaturas_visuais(comp, raiz):
     caminhos = sorted(arquivos)
     with ThreadPoolExecutor(max_workers=2) as pool:
         return dict(zip(caminhos, pool.map(assinatura, (raiz/path for path in caminhos))))
+
+
+def conferir_originais(reg, comp, raiz):
+    """Só recomponha a partir das mesmas gravações e artes da prévia."""
+    meta = reg["fonte"]
+    if not meta.get("fonte") or not meta.get("sha256"):
+        raise ValueError("A montagem não registra a origem da tela para verificação.")
+    try:
+        if assinatura(Path(meta["fonte"])) != meta["sha256"]:
+            raise ValueError("A gravação de origem mudou desde a análise.")
+        hashes = assinaturas_visuais(comp, raiz)
+    except OSError as exc:
+        raise ValueError("Originais indisponíveis para recompor a tela. Confira gravações e artes.") from exc
+    exige_hashes = ("preview_height" in reg["composicao"] or "sha256_visuais" in reg
+                    or (hashes and (comp.get("screen_zooms") or reg.get("transicoes"))))
+    if exige_hashes and hashes != reg.get("sha256_visuais"):
+        raise ValueError("Uma câmera ou a assinatura mudou desde a prévia aprovada.")
+    return hashes
 
 
 def calcular_recorte_rosto(
@@ -377,11 +399,12 @@ def filtro_blurs(
     return linhas
 
 
-def transicoes_em_quadros(comp, mantidos):
+def transicoes_em_quadros(comp, mantidos, transicoes=()):
     """Localiza as fusões após os cortes. Os limites de quadros são inclusivos."""
     fps = comp["output"]["fps"]
     n = max(2, round(fps * 0.2))
     total = (sum(b-a for a, b in mantidos)*fps + 999)//1000
+    artes = [janela(clipe, fps) for clipe in transicoes]
     janelas = []
     for ms in comp.get("transitions_ms", []):
         trechos = mapear_intervalo(ms, ms+1, mantidos)
@@ -389,6 +412,8 @@ def transicoes_em_quadros(comp, mantidos):
             continue
         inicio = (trechos[0][0]*fps + 999)//1000
         fim = inicio + n - 2
+        if any(inicio < b and fim >= a for a, b in artes):
+            continue
         if inicio >= n-1 and fim < total-1:
             if janelas and inicio <= janelas[-1][1]:
                 raise ValueError("Transições sobrepostas após os cortes.")
@@ -426,16 +451,17 @@ def _particionar_fatias(
             ov_a = max(cursor, seg["start_ms"])
             ov_b = min(kb, seg["end_ms"])
             if ov_a < ov_b:
+                pip = seg.get("pip_size", [420, 560])
                 fatias.append({
                     "src_start": ov_a,
                     "src_end": ov_b,
                     "m_start": pos_montagem + (ov_a - ka),
                     "m_end": pos_montagem + (ov_b - ka),
                     "layout": seg["layout"],
-                    "camera": seg["camera"],
-                    "pip_corner": seg["pip_corner"],
-                    "pip_size": seg["pip_size"],
-                    "aspecto_pip": seg.get("aspecto_pip", seg["pip_size"]),
+                    "camera": seg.get("camera"),
+                    "pip_corner": seg.get("pip_corner", "bottom_right"),
+                    "pip_size": pip,
+                    "aspecto_pip": seg.get("aspecto_pip", pip),
                 })
                 cursor = ov_b
         if cursor < kb:
@@ -451,6 +477,97 @@ def _particionar_fatias(
             })
         pos_montagem += kb - ka
     return fatias
+
+
+def _validar_zooms(curvas, duracao_ms):
+    if not isinstance(curvas, list):
+        raise ValueError("screen_zooms deve ser uma lista.")
+    anterior = -1
+    for curva in curvas:
+        if not isinstance(curva, list) or len(curva) < 3:
+            raise ValueError("Cada zoom de tela precisa de entrada, destaque e saída.")
+        for ponto in curva:
+            if not isinstance(ponto, list) or len(ponto) != 4:
+                raise ValueError("Use [ms, escala, âncora x, âncora y] em screen_zooms.")
+            ms, escala, x, y = ponto
+            anterior = _exigir_int(ms, "screen_zooms.ms", anterior+1, duracao_ms)
+            if (not all(type(v) in (float, int) for v in (escala, x, y))
+                    or not (1 <= escala <= 3 and 0 <= x <= 1 and 0 <= y <= 1)):
+                raise ValueError("Escala ou âncora inválida em screen_zooms.")
+        if curva[0][1] != 1 or curva[-1][1] != 1:
+            raise ValueError("O zoom de tela deve começar e terminar em escala 1.")
+
+
+def _planejar_zooms(comp, mantidos, spec):
+    """Combina curvas da fonte e mapeia seus pontos para o relógio da montagem."""
+    base = (comp or {}).get("screen_zooms", [])
+    extras = (spec or {}).get("screen_zooms", [])
+    if base == [] and extras == []:
+        return [], []
+    if not comp or not mantidos:
+        raise ValueError("screen_zooms exige uma composição com tela.")
+    for curvas in (base, extras):
+        _validar_zooms(curvas, mantidos[-1][1])
+    fonte = sorted(base + extras, key=lambda curva: curva[0][0])
+    fps = comp.get("output", {}).get("fps", 30)
+    fatias = _particionar_fatias(mantidos, comp.get("segments", []))
+    montagem = []
+    anterior = -1
+    for curva in fonte:
+        a, b = curva[0][0], curva[-1][0]
+        if a <= anterior:
+            raise ValueError("Zooms de tela sobrepostos na composição e na entrega.")
+        anterior = b
+        fatia = next((f for f in fatias if f["layout"] != "fullscreen_cam"
+                      and f["src_start"] <= a and b <= f["src_end"]), None)
+        if fatia is None:
+            raise ValueError("Cada zoom de tela deve caber em um trecho de tela sem cortes.")
+        delta = fatia["m_start"] - fatia["src_start"]
+        pontos = [[ms+delta, escala, x, y] for ms, escala, x, y in curva]
+        quadros = [(ms*fps+999)//1000 for ms, *_ in pontos]
+        if any(j <= i for i, j in zip(quadros, quadros[1:])):
+            raise ValueError("Dois pontos do zoom caem no mesmo quadro.")
+        for item in (spec or {}).get("overlays", []):
+            if item.get("zoom") is not None:
+                inicio = round(item["start"]*fps)
+                if inicio < quadros[-1] and quadros[0] < inicio + round(item["duration"]*fps):
+                    raise ValueError("Zoom de tela sobreposto a um zoom da imagem inteira.")
+        montagem.append(pontos)
+    return fonte, montagem
+
+
+def zooms_montagem(comp, mantidos, spec=None):
+    """Curvas em milissegundos da montagem, para render, storyboard e inspeção."""
+    return _planejar_zooms(comp, mantidos, spec)[1]
+
+
+def composicao_entrega(reg, spec):
+    """Preserva a composição aprovada. Os novos zooms ainda estão no tempo da fonte."""
+    comp = reg.get("composicao")
+    curvas, _ = _planejar_zooms(comp, reg["mantidos"], spec)
+    return dict(comp, screen_zooms=curvas) if curvas else comp
+
+
+def _zoom_tela(curva, fps, w, h, inicio):
+    """Interpola o recorte sobre a tela protegida, antes de adicionar o retrato."""
+    tempos = [(ms*fps+999)//1000 - inicio for ms, *_ in curva]
+
+    def animar(valores):
+        partes = [str(valores[0])]
+        for a, b, v, u in zip(tempos, tempos[1:], valores, valores[1:]):
+            if u != v:
+                # perspective conta a entrada atual em "in". O primeiro quadro tem n=0 e in=1.
+                partes.append(f"({(u-v)/2})*(1-cos(PI*clip((in-1-{a})/{b-a},0,1)))")
+        return "(" + "+".join(partes) + ")"
+
+    fator = animar([p[1] for p in curva])
+    x = animar([p[2]*w for p in curva])
+    y = animar([p[3]*h for p in curva])
+    pontos = []
+    for j, (a, b) in enumerate(((0, 0), (w, 0), (0, h), (w, h))):
+        pontos.extend([f"x{j}='{x}+({a}-{x})/{fator}'", f"y{j}='{y}+({b}-{y})/{fator}'"])
+    return ("perspective=eval=frame:interpolation=cubic:"
+            f"enable='between(n,{tempos[0]},{tempos[-1]-1})':" + ":".join(pontos))
 
 
 def _resolver_caminho(caminho: str, raiz: Path) -> Path:
@@ -501,15 +618,31 @@ def montar_video_composto(
 ) -> None:
     """Constrói e executa o filtergraph FFmpeg composto (recorte, blurs, câmeras e assinatura)."""
     entradas, filtros, fps = grafo_composicao(meta, comp, mantidos, raiz)
-    graph.write_text(";\n".join(filtros) + "\n", encoding="utf-8")
-    codificar(saida, encoder, *entradas, "-/filter_complex", graph, "-map", "[v]", "-r", fps)
+    codificar(saida, encoder, *entradas, *argumentos_composicao(graph, filtros),
+              "-map", "[v]", "-r", fps)
 
 
-def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=MARGEM_PIP):
+def _seletor_tela(fatias, quadro):
+    # Descarte apenas o fundo inteiramente substituído por câmera. Mantenha
+    # os PTS originais para os recortes posteriores, inclusive após lacunas.
+    # Deixe a tela avançar além do último PTS visível para esgotar os
+    # filtros antes do EOF. O trim de cada fatia exclui essa margem.
+    margem_eof = 5
+    ocultos = [f"between(n,{quadro(f['m_start'])+margem_eof},{quadro(f['m_end'])-1})"
+               for f in fatias if f["layout"] == "fullscreen_cam"
+               and quadro(f["m_end"])-quadro(f["m_start"]) > margem_eof]
+    return f"select='not({'+'.join(ocultos)})'," if 0 < len(ocultos) <= 64 else ""
+
+
+def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=MARGEM_PIP, transicoes=()):
     """Reutiliza a mesma sincronização e o enquadramento ao trocar a resolução de entrega."""
     if not mantidos:
         raise ValueError("A montagem precisa preservar pelo menos um trecho.")
     norm = validar_composicao(comp, meta["duracao_ms"])
+    conferir_transicoes(transicoes, raiz, norm["output"]["fps"], mantidos)
+    zooms = zooms_montagem(norm, mantidos)
+    if zooms and fundo_aprovado is not None:
+        raise ValueError("O zoom de tela exige a gravação original sem o retrato sobreposto.")
     previa = "preview_height" in norm
     if previa:
         grade = norm
@@ -591,13 +724,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     filtros: list[str] = []
     precisa_tela = (not fatias) or any(f["layout"] != "fullscreen_cam" for f in fatias)
 
-    selecionar = ""
-    if precisa_tela and otimizar:
-        # Descarte apenas o fundo inteiramente substituído por câmera. Mantenha
-        # os PTS originais para os recortes posteriores, inclusive após lacunas.
-        ocultos = [f"between(n,{quadro(f['m_start'])},{quadro(f['m_end'])-1})"
-                   for f in fatias if f["layout"] == "fullscreen_cam"]
-        selecionar = f"select='not({'+'.join(ocultos)})'," if 0 < len(ocultos) <= 64 else ""
+    selecionar = _seletor_tela(fatias, quadro) if precisa_tela and otimizar else ""
     if precisa_tela and fundo_aprovado is not None:
         filtros.append(f"[0:v:0]settb=1/{fps},setpts=N,{selecionar}"
                        f"scale={out_w}:{out_h}:flags=lanczos,setsar=1[v_screen]")
@@ -651,6 +778,10 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
 
     if not fatias:
         v_comp = "v_screen"
+        if zooms:
+            cadeia = ",".join(_zoom_tela(c, fps, out_w, out_h, 0) for c in zooms)
+            filtros.append(f"[v_screen]{cadeia}[v_zoom]")
+            v_comp = "v_zoom"
     else:
         usos_tela = [i for i, f in enumerate(fatias) if f["layout"] != "fullscreen_cam"]
         mapa_tela: dict[int, str] = {}
@@ -668,6 +799,9 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
             unidade = "pts" if otimizar else "frame"
             recorte_tela = (f"trim=start_{unidade}={quadro(f['m_start'])}:"
                             f"end_{unidade}={quadro(f['m_end'])},setpts=PTS-STARTPTS")
+            for curva in zooms:
+                if f["m_start"] <= curva[0][0] < f["m_end"]:
+                    recorte_tela += "," + _zoom_tela(curva, fps, out_w, out_h, quadro(f["m_start"]))
             if layout == "fullscreen_screen":
                 pad_t = mapa_tela[i]
                 filtros.append(f"[{pad_t}]{recorte_tela}[seg_{i}]")
@@ -735,7 +869,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
     # Misturar apenas na troca visual, depois dos desfoques e antes da assinatura.
     # Desativado, tmix pode devolver o quadro mais antigo da janela, com
     # PTS repetido. Mantenha uma via intacta e use a mistura só nas trocas.
-    janelas = transicoes_em_quadros(norm, mantidos)
+    janelas = transicoes_em_quadros(norm, mantidos, transicoes)
     if janelas:
         condicao = "+".join(f"between(n,{a},{b})" for a,b in janelas)
         n = janelas[0][1] - janelas[0][0] + 2
@@ -747,6 +881,7 @@ def grafo_composicao(meta, comp, mantidos, raiz, *, fundo_aprovado=None, margem=
         filtros.append(f"[v_base][v_fusao]blend=all_expr=B:enable='{condicao}'[v_mix]")
         v_comp = "v_mix"
 
+    v_comp = sobrepor(entradas, filtros, v_comp, transicoes, raiz, (out_w, out_h), fps)
     if sig_idx is not None:
         dur_s = f"{sig['duration_s']:g}"
         filtros.append(f"[{sig_idx}:v]setpts=PTS-STARTPTS[_sig_anim]")

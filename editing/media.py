@@ -6,7 +6,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
+
+from .speech import FalhaWhisper, SessaoWhisper
 
 ENCODERS = ("auto", "videotoolbox", "libx264")
 
@@ -14,6 +17,8 @@ ENCODERS = ("auto", "videotoolbox", "libx264")
 def executar(args):
     result = subprocess.run(list(map(str, args)), capture_output=True, text=True)
     if result.returncode:
+        if args[0] == "whisper-cli":
+            raise FalhaWhisper(result.stderr)
         raise ValueError(f"{args[0]} falhou:\n{result.stderr[-2500:]}")
     return result
 
@@ -59,22 +64,47 @@ def detectar_pausas(path, audio, minimo, limiar, duracao_ms=None):
     return pausas
 
 
-def transcrever(fonte, audio, tecnico, modelo, idioma, cpu=False):
+def transcrever(fonte, audio, tecnico, modelo, idioma, cpu=False, sessao=None, obter_pausas=None):
     wav = tecnico / "voz-16k.wav"
     ff("-i", fonte, "-map", f"0:{audio}", "-af", "aresample=async=1:first_pts=0",
        "-ar", 16000, "-ac", 1, "-c:a", "pcm_s16le", wav)
-    return reconhecer(wav, tecnico / "whisper", modelo, idioma, cpu)
+    if obter_pausas is not None:
+        pausa = next((b for a, b in obter_pausas() if b <= 60000 and b-a >= 15000), None)
+        if pausa is not None:
+            with wave.open(str(wav), "rb") as src:
+                if pausa*16 < src.getnframes():
+                    sessao = sessao or SessaoWhisper()
+                    sessao.reinicio_ms = pausa-2000
+                    return _transcrever_partes(src, tecnico, modelo, idioma, cpu, sessao)
+    return reconhecer(wav, tecnico / "whisper", modelo, idioma, cpu, sessao=sessao)
 
 
-def reconhecer(wav, prefixo, modelo, idioma, cpu, extras=()):
+def _transcrever_partes(src, tecnico, modelo, idioma, cpu, sessao):
+    """Reinicia o contexto com dois segundos de silêncio sem cortar o áudio."""
+    palavras = []
+    divisao = sessao.reinicio_ms*16
+    with tempfile.TemporaryDirectory(dir=tecnico) as tmp:
+        wav = Path(tmp)/"parte.wav"
+        for i, (a, b) in enumerate(((0, divisao), (divisao, src.getnframes())), 1):
+            with wave.open(str(wav), "wb") as trecho:
+                trecho.setparams(src.getparams())
+                trecho.setnframes(b-a)
+                while src.tell() < b:
+                    dados = src.readframes(min(b-src.tell(), 160000))
+                    if not dados:
+                        raise ValueError("Áudio truncado ao reiniciar a transcrição.")
+                    trecho.writeframesraw(dados)
+            parte = reconhecer(wav, tecnico/f"whisper-{i}", modelo, idioma, cpu, sessao=sessao)
+            for p in parte:
+                if 0 <= p["inicio_ms"]*16 < b-a:
+                    palavras.append(dict(texto=p["texto"], inicio_ms=a//16+p["inicio_ms"],
+                                         fim_ms=min(b//16, a//16+p["fim_ms"])))
+    return palavras
+
+
+def reconhecer(wav, prefixo, modelo, idioma, cpu, extras=(), *, sessao=None):
     opcoes = ["-m", modelo, "-l", idioma, "-f", wav, "-ml", 1, "-sow", "-ojf", "-of", prefixo, *extras]
-    try:
-        executar(["whisper-cli", *(["-ng"] if cpu else []), *opcoes])
-    except ValueError:
-        if cpu:
-            raise
-        print("Falha ao transcrever. Tentando novamente em CPU.", file=sys.stderr)
-        executar(["whisper-cli", "-ng", *opcoes])
+    (sessao or SessaoWhisper()).executar(executar, opcoes, cpu)
     palavras = []
     for trecho in ler(prefixo.with_suffix(".json"))["transcription"]:
         if texto := trecho["text"].strip():
@@ -200,3 +230,21 @@ def normalizar_e_montar(video, audio, saida):
             return
         alvo = max(-20, min(-10, alvo + (-14 - lufs)))
         pico = max(-9, min(pico, pico - max(0, tp+1) - .2))
+
+
+def argumentos_composicao(script, filtros):
+    """Isole o fluxo esparso da tela, sem codificar arquivos intermediários."""
+    # Em sequências com câmera cheia, o seletor da tela pode passar muito
+    # tempo sem emitir quadros. Grafos conectados pelas saídas nomeadas
+    # permitem que a composição avance enquanto o recorte procura o próximo.
+    args = []
+    inicio = 0
+    if any("select='not(" in linha for linha in filtros):
+        for i, linha in enumerate(filtros):
+            if linha.endswith(("[v_scr_raw]", "[v_screen]")):
+                parte = script.with_name(f"{script.stem}-{i}{script.suffix}")
+                parte.write_text(";\n".join(filtros[inicio:i+1]), encoding="utf-8")
+                args.extend(["-/filter_complex", parte])
+                inicio = i+1
+    script.write_text(";\n".join(filtros[inicio:]), encoding="utf-8")
+    return [*args, "-/filter_complex", script]

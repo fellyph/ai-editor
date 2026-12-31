@@ -9,7 +9,7 @@ O guia editorial completo está em [EDITING-GUIDE.md](EDITING-GUIDE.md), e a Age
 
 ## Aceleração, revisão e prévias
 
-O Whisper usa Metal quando disponível e tenta a CPU em caso de falha. Para forçar a CPU, use `analisar --cpu`. Em `montar`, na aplicação de camadas com `efeitos` e na entrega 4K com `finalizar`, escolha `--encoder auto|videotoolbox|libx264`. O modo automático tenta o VideoToolbox no macOS e recorre ao libx264. A finalização comum copia o vídeo.
+O Whisper usa aceleração quando disponível. Se identificar falha de inicialização ou alocação na GPU, usa a CPU no restante da análise. Confira o backend, o tempo e o motivo resumido em `whisper` dentro de `_technical/analysis-timings.json`. A opção experimental `--reiniciar-apos-pausa` separa a transcrição dois segundos antes do fim da primeira pausa de pelo menos 15 segundos que termina no primeiro minuto. As duas partes preservam todas as amostras e os tempos originais. Confira os dois lados da divisão e mantenha a recuperação seletiva ativa. Para forçar a CPU, use `analisar --cpu`. Em `montar`, na aplicação de camadas com `efeitos` e na entrega 4K com `finalizar`, escolha `--encoder auto|videotoolbox|libx264`. O modo automático tenta o VideoToolbox no macOS e recorre ao libx264. A finalização comum copia o vídeo.
 
 ```sh
 python3 editor.py revisar projects/tutorial/work
@@ -118,6 +118,26 @@ python3 editor.py privacidade "$work" --referencias "$work/_technical/privacy.js
 ```
 
 A opção também funciona em `check_plan.py` da skill. Complete as decisões e a composição primeiro. O editor abre ou cria a prévia local, procura os padrões ao longo da vertical nos quadros mantidos com tela visível, inclusive com câmera lateral, e confere as máscaras ativas. Pontos expostos, padrões ausentes e leituras incompletas retornam código de erro. A verificação requer pixels quadrados, recorte par e a mesma proporção da saída. Inspecione os alertas e quadros vizinhos. Campos desconhecidos, deslocamentos horizontais, mudanças de escala e diferenças entre prévia e saída podem passar despercebidos. Confira também a fala, as legendas e o MP4 final.
+
+### Legendas, prévia de celular e zoom de tela
+
+Em uma nova análise, repita `--termo-legenda "Nome do Produto"` para priorizar nomes que devem ficar juntos. Para um vídeo de 30 segundos, por exemplo, use `--duracao-alvo-ms 30000`. O plano informa a diferença em milissegundos sem fazer cortes e lista os intervalos de câmera, proteção, transição e zoom após os cortes. Antes de gravar, confira o menor texto da interface em tamanho de celular e oculte controles flutuantes.
+
+As novas montagens equilibram as linhas e o tempo de leitura. O controle de qualidade sinaliza legendas abaixo de um segundo, acima de 20 caracteres por segundo ou que ultrapassem duas linhas de 38 caracteres. Abra a montagem ou a entrega com `revisar` e ative **Prévia de celular** e **Legendas da revisão** para conferir as quebras e o espaço do rosto. Use `qualidade --guia-silencioso` apenas para uma guia intencionalmente silenciosa de narração. Esse modo sinaliza áudio inesperado. A entrega narrada mantém os controles de volume e pico.
+
+Para revisar tempos e quebras, inclua `--legendas-revisadas caminho/revisada.srt` em `finalizar`. Preserve as palavras, a ordem e a pontuação. Os blocos devem caber na montagem sem sobreposição. A nova entrega contém SRT, VTT e uma faixa selecionável. O player e o controle de qualidade conferem os arquivos com o recibo. Mantendo imagem e codificador, a entrega UHD pode reaproveitar os pacotes de vídeo verificados.
+
+Use `screen_zooms` na raiz de `composition.json` para a primeira prévia. Depois de aprovar a montagem, inclua apenas as **novas** curvas na raiz de `overlays.json`. Cada ponto segue `[ms_na_fonte, escala, âncora_x, âncora_y]`. A escala varia de 1 a 3 e deve começar e terminar em 1. As âncoras são frações de 0 a 1 da tela protegida, antes da inserção da câmera. Cada curva precisa de pelo menos três quadros distintos no mesmo trecho de tela mantido. Evite sobreposições, cortes, câmera cheia e zoom simultâneo da imagem inteira.
+
+```json
+{
+  "width": 1920, "height": 1080, "overlays": [],
+  "screen_zooms": [[[5000, 1, 0.3, 0.4], [5600, 2, 0.3, 0.4],
+                    [7100, 2, 0.3, 0.4], [7700, 1, 0.3, 0.4]]]
+}
+```
+
+Com esse `overlays.json` de zoom sem artes, rode `python3 editor.py storyboard "$montagem"` e depois `python3 editor.py finalizar "$montagem" --camada-4k`. Se houver artes, informe o MOV da camada UHD como de costume. Mantenha os originais e as transições registradas disponíveis para verificação. Montagens antigas sem hashes da câmera ou da assinatura podem precisar de uma nova montagem aprovada antes de receber o zoom. Confira o movimento, as máscaras e o retrato durante a reprodução e nos quadros de `qualidade --frames`.
 
 ## Revisar o plano
 

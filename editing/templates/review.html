@@ -13,6 +13,11 @@ h1{font-size:21px;margin:0;letter-spacing:-.03em}
 header span,small{color:#b4bdc8}
 main{display:grid;grid-template-columns:minmax(0,2fr) minmax(330px,1fr);gap:22px}
 video{display:block;width:100%;max-height:68vh;background:black;border-radius:8px}
+#player.phone{max-width:360px;max-height:none;margin:auto}
+#transcript .jump span{white-space:pre-line}
+#preview-controls{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+#preview-controls button{font-size:14px;padding:6px 10px}
+button[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}
 time,#clock{font:14px ui-monospace,monospace;color:var(--mint);white-space:nowrap}
 button,input,select{font:inherit;border:1px solid var(--line);border-radius:7px;background:#21262c;padding:9px 12px;color:inherit}
 input{width:100%;min-width:0}button{cursor:pointer;white-space:nowrap}
@@ -45,6 +50,10 @@ form{margin-top:8px}
 <main>
 <section>
 <video id="player" src="video" controls playsinline preload="metadata"></video>
+<div id="preview-controls">
+<button id="phone" aria-pressed="false">Prévia de celular · 360 px</button>
+<button id="captions" aria-pressed="false" hidden>Legendas da revisão</button>
+</div>
 <button id="continuous" hidden>Continuar além do trecho</button>
 <div id="marks" aria-label="Cortes e efeitos"></div>
 <form><output id="clock">00:00.000</output><input id="note" required maxlength="2000" placeholder="O que precisa mudar neste ponto?" aria-label="Nota"><button class="primary">Deixar nota</button></form>

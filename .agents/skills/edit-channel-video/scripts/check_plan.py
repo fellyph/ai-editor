@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 
 from editor import carregar, carregar_composicao
-from editing.framing import mapear_intervalo
+from editing.framing import mapear_intervalo, zooms_montagem
 from editing.plan import opcoes_edicao, tempo, validar
 from editing.privacy import conferir, resumo
 
@@ -42,6 +42,8 @@ def review(work, referencias=None):
         removed += end - start
 
     if comp:
+        for i, curve in enumerate(zooms_montagem(comp, kept)):
+            rows.append(f"screen_zooms[{i}] → {tempo(curve[0][0])}–{tempo(curve[-1][0])}")
         output = comp["output"]
         for i, mask in enumerate(comp["blurs"]):
             check_bounds(mask, output["width"], output["height"], f"blurs[{i}]")
